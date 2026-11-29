@@ -13,6 +13,7 @@ import { getTermPrefs, onTermPrefs } from "./prefs";
 import { CTRL_ENTER, isCtrlEnter, isNewlineChord } from "./keys";
 import { isOpenChord, pathsForPaste, refsAround, webUrl, type Row } from "./links";
 import { findRefs, type FileRef } from "../ui/fileRef";
+import { touchScroll } from "./touchScroll";
 
 const DARK: ITheme = {
   background: "#18181a",
@@ -304,6 +305,9 @@ export function openTerminal(host: HTMLElement, client: MusterClient, cardId: st
   };
   host.addEventListener("paste", onPaste, true);
 
+  // xterm.js 6 has no touch scrolling of its own; on a phone a swipe would do nothing.
+  const offTouch = touchScroll(host);
+
   let resizeTimer: ReturnType<typeof setTimeout> | null = null;
   const onResize = () => {
     if (resizeTimer) clearTimeout(resizeTimer);
@@ -350,6 +354,7 @@ export function openTerminal(host: HTMLElement, client: MusterClient, cardId: st
       if (resizeTimer) clearTimeout(resizeTimer);
       ro.disconnect();
       host.removeEventListener("paste", onPaste, true);
+      offTouch();
       mq?.removeEventListener("change", onScheme);
       for (const off of offs) off();
       dataSub.dispose();

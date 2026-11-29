@@ -11,6 +11,10 @@ Until the app's version string is wired up, Muster reports 0.1.0 in every build.
 - **Agents can hand subtasks to other agents.** From inside a card, `muster spawn "task" --agent cursor` starts a new card, linked to the caller, that works on the task with any supported agent (Claude Code, Cursor, Codex, opencode, Gemini). When it is done, it sends its result back to the card that started it. `--worktree BRANCH` gives the new card its own worktree; `--title` names it. Spawns and handoffs together are limited to 3 new cards per card every 10 minutes.
 - **`muster doctor`** prints a report for bug reports: macOS, Muster, tmux and agent versions, the daemon and its tmux server's setup, and the end of the daemon log. It lists the problems it finds with how to fix each one, such as a daemon left running from before an update or a tmux server without Muster's configuration. It changes nothing, holds no tokens and shows your home folder as `~`. Run `/Applications/Muster.app/Contents/MacOS/muster doctor | pbcopy` in Terminal and paste it into your issue.
 
+### Fixes
+
+- On a phone or tablet, swiping up or down on a card's terminal did nothing, so you could not scroll back through its output. A swipe now scrolls the terminal, and a flick keeps it gliding for a moment. In a full-screen program that takes mouse input, such as an agent, the swipe scrolls that program instead. Tapping still brings up the keyboard.
+
 ## v0.1.4 (2026-11-27)
 
 ### New
