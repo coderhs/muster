@@ -55,6 +55,10 @@ download the new release, replace the app, quit Muster and run `pkill -x musterd
 open it again; running sessions survive. To build it yourself, see
 [Build from source](#build-from-source).
 
+If something goes wrong, run
+`/Applications/Muster.app/Contents/MacOS/muster doctor | pbcopy` in Terminal and paste
+the report into your issue. See [Troubleshooting](docs/wiki/Troubleshooting.md).
+
 ### Linux (Debian and Ubuntu)
 
 New and less tried than the macOS app. You need Debian 13 or newer, or Ubuntu 24.04 or

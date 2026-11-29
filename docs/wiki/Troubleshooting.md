@@ -1,5 +1,34 @@
 # Troubleshooting
 
+## Reporting a problem
+
+Run this in Terminal (not inside a card) and paste the result into your report:
+
+```sh
+/Applications/Muster.app/Contents/MacOS/muster doctor | pbcopy
+```
+
+It lists your macOS, Muster, tmux and agent versions, how Muster's tmux server is
+set up (mouse, wheel keys, each session's mouse state) and the end of the daemon
+log. Under **Findings** it lists known problems, each with the command or steps that
+fix it; try those first. **Notes** are worth knowing but not problems by themselves.
+It changes nothing. It holds no
+tokens and shows your home folder as `~`, but read it before sharing: the log can
+mention card ids and folder names.
+
+## Scrolling does not work in a card
+
+Run `muster doctor` (above) and look at its Findings. Common causes:
+
+- **Mouse support is off on Muster's tmux server.** The server was started by an
+  older Muster and kept running through updates. Load the current configuration
+  into it; sessions keep running:
+  `tmux -L muster source-file ~/Library/Application\ Support/Muster/tmux.conf`
+- **A program asked for the mouse.** tmux then passes the wheel to that program
+  instead of scrolling. Claude Code's full-screen view scrolls itself; update the
+  agent if it does not.
+- **tmux is older than 3.2.** Run `brew upgrade tmux`.
+
 ## The app shows an old behaviour after an update
 
 The window is new but the daemon is still the old one. Quit Muster, run

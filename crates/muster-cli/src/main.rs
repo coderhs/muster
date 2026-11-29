@@ -1,6 +1,7 @@
 //! `muster`: a small command-line client for the Muster daemon.
 
 mod client;
+mod doctor;
 mod term;
 
 use client::Client;
@@ -10,6 +11,7 @@ use serde_json::Value;
 const USAGE: &str = "usage: muster <command>
 
   status                              daemon and session summary
+  doctor                              report for debugging a problem (share it with us)
   project add <path> [--name N] [--color C]
   project list
   board <project>                     columns and cards (project id or name)
@@ -109,6 +111,10 @@ impl Args {
 async fn run(args: Vec<String>) -> Result<i32, String> {
     let cmd = args[0].as_str();
     let sub = args.get(1).map(String::as_str).unwrap_or("");
+    // Works without a daemon, so it runs before connecting.
+    if cmd == "doctor" {
+        return Ok(doctor::run().await);
+    }
     let mut c = Client::connect().await?;
     match (cmd, sub) {
         ("status", _) => {

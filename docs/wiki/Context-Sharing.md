@@ -71,6 +71,7 @@ For you, in any terminal:
 
 ```
 muster status
+muster doctor                 # report for a bug report
 muster project add <path> [--name N]
 muster board <project>
 muster summary <project> [--since today|yesterday|7d|30d]
