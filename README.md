@@ -21,6 +21,18 @@ Muster is in early pre-release.
 
 You need an Apple silicon Mac (M1 or later) with macOS 12 or newer.
 
+With [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask coderhs/tap/muster
+```
+
+This installs tmux too, allows the unsigned app and puts the `muster` command on your
+PATH. `brew upgrade --cask muster` updates it: Homebrew quits Muster and stops its
+daemon, and running sessions survive. Open Muster again afterwards.
+
+Or by hand:
+
 1. Install tmux, which Muster runs its sessions in, and the agent CLIs you want to use
    (Claude Code, Codex, Cursor, ...):
    ```sh

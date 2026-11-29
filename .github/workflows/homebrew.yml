@@ -1,0 +1,53 @@
+name: Homebrew
+
+# Updates the cask in the coderhs/homebrew-tap tap when a release is published
+# (pre-releases included), so `brew upgrade` offers it. Run it from the Actions tab to
+# redo a release. Needs the HOMEBREW_TAP_TOKEN secret: a fine-grained token with
+# Contents read and write on coderhs/homebrew-tap only.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, such as v0.1.4
+        required: true
+
+jobs:
+  cask:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: coderhs/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+      - name: Write the cask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          mkdir -p tap/Casks
+          scripts/homebrew-cask.sh "$TAG" > tap/Casks/muster.rb
+      - name: Check it
+        run: |
+          brew tap-new --no-git local/check
+          mkdir -p "$(brew --repository local/check)/Casks"
+          cp tap/Casks/muster.rb "$(brew --repository local/check)/Casks/"
+          brew audit --cask --strict local/check/muster
+          brew style local/check/muster
+      - name: Commit to the tap
+        working-directory: tap
+        env:
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/muster.rb
+          git diff --cached --quiet && { echo "cask already up to date"; exit 0; }
+          git commit -m "muster ${TAG#v}"
+          # Other projects publish to the same tap; take their commits first.
+          git pull --rebase
+          git push
