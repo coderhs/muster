@@ -828,6 +828,7 @@ async fn handle(ctx: &mut Ctx, req_id: u64, m: Method) -> Result<Reply> {
         }
 
         Method::CardHandoff(p) => to_value(CardResult { card: crate::context::handoff(&st, &p).await? }),
+        Method::CardSpawn(p) => to_value(CardResult { card: crate::context::spawn(&st, &p).await? }),
 
         Method::CardAiRename(p) => to_value(CardResult { card: crate::rename::start(&st, &p.id).await? }),
 
@@ -871,7 +872,8 @@ fn refuse(what: &str) -> muster_proto::ErrorBody {
 }
 
 /// The card role: an agent may read context of linked cards, message them, keep its own
-/// notes, move and hand off its own card, and nothing else. The caller's card always
+/// notes, move and hand off its own card, spawn linked cards for subtasks, and nothing
+/// else. The caller's card always
 /// comes from its token, never from a parameter.
 fn restrict(st: &State, me: &str, hash: &str, m: Method) -> Result<Restricted> {
     if st.store.lock().unwrap().card_for_token_hash(hash)?.as_deref() != Some(me) {
@@ -899,6 +901,7 @@ fn restrict(st: &State, me: &str, hash: &str, m: Method) -> Result<Restricted> {
         Method::CardGet(p) if linked(&p.id)? => Method::CardGet(p),
         Method::CardMove(p) if p.id == me => Method::CardMove(p),
         Method::CardHandoff(p) if p.id == me => Method::CardHandoff(p),
+        Method::CardSpawn(p) if p.id == me => Method::CardSpawn(p),
         // Comments: read and write on the caller's own card and on linked cards, always
         // signed as the caller. Deleting is for the user.
         Method::CommentList(p) => {

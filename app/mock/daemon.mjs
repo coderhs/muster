@@ -967,6 +967,19 @@ const handlers = {
     broadcast("link.changed", { link: { a: x, b: y }, linked: true });
     return { card: c };
   },
+  "card.spawn": ({ id: cid, prompt, agentId, title, worktree }) => {
+    const src = getCard(cid);
+    need(prompt?.trim(), "invalid", "the task is empty");
+    const branch = worktree?.branch ?? src.branch;
+    const cwd = worktree ? `${src.cwd}-${worktree.branch.replaceAll("/", "-")}` : src.cwd;
+    const c = makeCard({ projectId: src.projectId, columnId: src.columnId, title: title || prompt.trim().split("\n")[0].slice(0, 60), agentId: agentId ?? src.agentId, cwd, branch, prompt: `[Muster task from card ${src.id}]\n\n${prompt}` });
+    startSession(c, false);
+    cardEvent(c);
+    links.add(linkKey(src.id, c.id));
+    const [x, y] = linkKey(src.id, c.id).split("|");
+    broadcast("link.changed", { link: { a: x, b: y }, linked: true });
+    return { card: c };
+  },
   "card.changes": ({ id: cid, base, scope = "all" }) => {
     const c = getCard(cid);
     const branches = ["main", "release/0.2", ...(c.branch ? [c.branch] : [])];

@@ -1,5 +1,5 @@
 //! Context sharing between cards: links, reading another card's context, messages
-//! delivered only between turns, and handoff.
+//! delivered only between turns, handoff, and spawning a card for a subtask.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -427,16 +427,7 @@ async fn deliver(st: &Arc<State>, card_id: &str) {
 /// how to read the original's context.
 pub async fn handoff(st: &Arc<State>, p: &CardHandoffParams) -> Result<Card> {
     let orig = st.store.lock().unwrap().get_card(&p.id)?;
-    {
-        // Each handoff starts a new agent session: at most a few per card at a time.
-        let mut log = sent_log().lock().unwrap();
-        let times = log.entry((p.id.clone(), "handoff".into())).or_default();
-        times.retain(|t| t.elapsed() < HANDOFF_WINDOW);
-        if times.len() >= HANDOFF_LIMIT {
-            return Err(err(ErrorCode::Unavailable, "too many handoffs from this card; try again later"));
-        }
-        times.push(Instant::now());
-    }
+    take_start_slot(&p.id)?;
     let agent_id = p.agent_id.clone().unwrap_or_else(|| orig.agent_id.clone());
     if muster_core::agents::find(&agent_id).is_none() {
         return Err(err(ErrorCode::Invalid, format!("unknown agent {agent_id}")));
@@ -469,6 +460,94 @@ pub async fn handoff(st: &Arc<State>, p: &CardHandoffParams) -> Result<Card> {
     Ok(st.decorate(card))
 }
 
+/// Handoffs and spawns each start a new agent session: together at most
+/// [`HANDOFF_LIMIT`] per card per [`HANDOFF_WINDOW`].
+fn take_start_slot(card: &str) -> Result<()> {
+    let mut log = sent_log().lock().unwrap();
+    let times = log.entry((card.to_string(), "handoff".into())).or_default();
+    times.retain(|t| t.elapsed() < HANDOFF_WINDOW);
+    if times.len() >= HANDOFF_LIMIT {
+        return Err(err(ErrorCode::Unavailable, "too many new cards from this card; try again later"));
+    }
+    times.push(Instant::now());
+    Ok(())
+}
+
+/// What a spawned card's agent is started with: a fixed header line (so the prompt
+/// never begins with `/` or `!`), the task, and how to report back to the parent.
+pub fn spawn_prompt(parent_id: &str, parent_title: &str, task: &str) -> String {
+    let title: String = sanitize(parent_title).replace(['\n', '\t'], " ").replace('"', "'");
+    format!(
+        "[Muster task from card {parent_id} \"{title}\"]\n\n{task}\n\n---\n\
+         Card {parent_id} started you for the task above and is waiting for your result. \
+         When you are done, or if you are blocked, report back with \
+         `$MUSTER_CLI send {parent_id} \"<result>\"` (it reaches that agent between its turns). \
+         Keep the message short (8000 characters at most); put details in your notes with \
+         `$MUSTER_CLI notes set \"...\"` and say so in the message. \
+         `$MUSTER_CLI context read {parent_id} --summary` shows the parent's context if you need it."
+    )
+}
+
+/// `card.spawn`: a new card in the parent's column, linked to it, started on its own
+/// task, in the parent's folder or a new worktree.
+pub async fn spawn(st: &Arc<State>, p: &CardSpawnParams) -> Result<Card> {
+    let parent = st.store.lock().unwrap().get_card(&p.id)?;
+    let task = sanitize(&p.prompt);
+    let task = task.trim();
+    if task.is_empty() {
+        return Err(err(ErrorCode::Invalid, "the task is empty"));
+    }
+    if task.chars().count() > MAX_MESSAGE {
+        return Err(err(ErrorCode::Invalid, format!("the task is longer than {MAX_MESSAGE} characters")));
+    }
+    let agent_id = p.agent_id.clone().unwrap_or_else(|| parent.agent_id.clone());
+    if agent_id == "shell" {
+        return Err(err(ErrorCode::Invalid, "a terminal card cannot take a task; choose an agent"));
+    }
+    if muster_core::agents::find(&agent_id).is_none() {
+        return Err(err(ErrorCode::Invalid, format!("unknown agent {agent_id}")));
+    }
+    take_start_slot(&p.id)?;
+    let (cwd, branch) = match &p.worktree {
+        Some(w) => {
+            let project = st.store.lock().unwrap().get_project(&parent.project_id)?;
+            let path = muster_core::worktree::create(Path::new(&project.path), &w.branch).await?;
+            (path.to_string_lossy().into_owned(), Some(w.branch.clone()))
+        }
+        None => (parent.cwd.clone(), parent.branch.clone()),
+    };
+    let (title, source) = match p.title.as_deref().map(sanitize).filter(|t| !t.trim().is_empty()) {
+        Some(t) => (t.trim().to_string(), title_source::USER),
+        None => match crate::agents::title_from_prompt(task) {
+            Some(t) => (t, title_source::PROMPT),
+            None => (format!("Task from: {}", parent.title), title_source::AGENT),
+        },
+    };
+    let prompt = spawn_prompt(&parent.id, &parent.title, task);
+    let card = st.store.lock().unwrap().create_card(NewCard {
+        project_id: &parent.project_id,
+        column_id: &parent.column_id,
+        title: &title,
+        agent_id: &agent_id,
+        cwd: &cwd,
+        branch: branch.as_deref(),
+        prompt: Some(&prompt),
+        agent_session_id: None,
+        title_source: source,
+    })?;
+    add_link(st, &parent.id, &card.id)?;
+    let card = match crate::server::start_card(st, card.clone()).await {
+        Ok(c) => c,
+        Err(e) => {
+            // Keep the linked draft so the user can see what failed and start it.
+            st.emit_card(card);
+            return Err(e);
+        }
+    };
+    st.emit_card(card.clone());
+    Ok(st.decorate(card))
+}
+
 /// Paths of the generated agent guidance: a short instructions file and a plugin
 /// directory holding the `muster` skill. Both live under
 /// `$MUSTER_HOME/agents`; nothing is written to the user's agent config or the repo.
@@ -487,8 +566,8 @@ pub fn write_guidance(home: &Path, cli: &Path) -> std::io::Result<Guidance> {
         format!(
             "You are running inside a Muster card: one session on the user's kanban board of coding \
              agents. Your card id is in $MUSTER_CARD_ID. The `muster` CLI ({cli}, also in $MUSTER_CLI) \
-             reads linked cards' context, keeps your card's notes, comments on cards, moves your card \
-             and messages other cards; run `$MUSTER_CLI help` or use the muster skill for details. It acts only for your \
+             reads linked cards' context, keeps your card's notes, comments on cards, moves your card, \
+             messages other cards and starts linked cards for subtasks; run `$MUSTER_CLI help` or use the muster skill for details. It acts only for your \
              card (with its own token, $MUSTER_CARD_TOKEN) and can read only cards linked to yours. \
              Prompts that start with \
              `[Muster message from card ...]` come from another agent's card.\n"
@@ -508,7 +587,7 @@ pub fn write_guidance(home: &Path, cli: &Path) -> std::io::Result<Guidance> {
         format!(
             "---\nname: muster\ndescription: Work with other Muster cards (sessions on the user's board): \
              read a linked card's transcript, screen, notes or summary; keep your notes; move your card; \
-             message another agent.\n---\n\n\
+             message another agent; start another agent's card for a subtask and get its result back.\n---\n\n\
              # Muster CLI\n\n\
              The CLI is `{cli}` (also `$MUSTER_CLI`). `$MUSTER_CARD_ID` is your card; you do not pass it.\n\n\
              - `$MUSTER_CLI context list`: cards linked to yours (id, status, agent, title).\n\
@@ -524,7 +603,14 @@ pub fn write_guidance(home: &Path, cli: &Path) -> std::io::Result<Guidance> {
              - `$MUSTER_CLI comment list [<card>]`: comments on your card or a linked one.\n\
              - `$MUSTER_CLI card move --me <column>`: move your card, e.g. to `Done`.\n\
              - `$MUSTER_CLI send <card> \"text\"`: message another card. It is typed into that agent's \
-             session when it is between turns; until then it waits.\n\n\
+             session when it is between turns; until then it waits.\n\
+             - `$MUSTER_CLI spawn \"task\" [--agent claude|cursor|codex|opencode|gemini] [--title T] \
+             [--worktree BRANCH]`: start a new card, linked to yours, that works on the task with that \
+             agent (default: yours) and reports back to you with `send` when it is done. Without \
+             `--worktree` it works in your folder, so give it work that does not touch the files you \
+             are editing, or give it its own branch. Its result arrives as a message after your turn \
+             ends, so end your turn while you wait. At most 3 new cards (spawns and handoffs) per \
+             10 minutes.\n\n\
              The CLI uses your card's own token (`$MUSTER_CARD_TOKEN`): it can act only for your card, \
              read, comment on and message only cards linked to yours, and cannot create links, answer approvals \
              or type into other cards. Messages to you arrive as prompts starting with \

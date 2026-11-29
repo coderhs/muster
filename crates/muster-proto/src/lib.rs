@@ -1658,6 +1658,25 @@ pub struct CardHandoffParams {
     pub agent_id: Option<String>,
 }
 
+/// `card.spawn`: a new card, linked to `id`, that works on its own task and reports back
+/// to `id` with `muster send` when it is done.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CardSpawnParams {
+    /// The parent card; with a card token it must be the token's card.
+    pub id: String,
+    /// The task for the new card's agent.
+    pub prompt: String,
+    /// Defaults to the parent's agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Run in a new worktree of the project on this branch instead of the parent's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<WorktreeSpec>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CommentAddParams {
@@ -1789,6 +1808,7 @@ pub enum Method {
     MessageSend(MessageSendParams),
     MessageCancel(IdParams),
     CardHandoff(CardHandoffParams),
+    CardSpawn(CardSpawnParams),
     DaemonStatus(Empty),
     CommentList(CardIdParams),
     CommentAdd(CommentAddParams),
@@ -1879,6 +1899,7 @@ methods! {
     MessageSend => "message.send",
     MessageCancel => "message.cancel",
     CardHandoff => "card.handoff",
+    CardSpawn => "card.spawn",
     DaemonStatus => "daemon.status",
     CommentList => "comment.list",
     CommentAdd => "comment.add",

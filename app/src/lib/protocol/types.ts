@@ -388,6 +388,10 @@ export interface Methods {
   "message.send": [{ cardId: Id; fromCardId?: Id; text: string }, { message: Message }];
   "message.cancel": [{ id: Id }, Record<string, never>];
   "card.handoff": [{ id: Id; agentId?: string }, { card: Card }];
+  "card.spawn": [
+    { id: Id; prompt: string; agentId?: string; title?: string; worktree?: { branch: string } },
+    { card: Card },
+  ];
   "card.aiRename": [{ id: Id }, { card: Card }];
   "card.changes": [{ id: Id; base?: string; scope?: ChangeScope }, CardChanges];
   "card.diff": [{ id: Id; path: string; base?: string; scope?: ChangeScope }, { path: string; patch: string; truncated?: boolean }];

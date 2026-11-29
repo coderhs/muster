@@ -35,6 +35,10 @@ For agents inside a card ($MUSTER_CARD_ID is the caller):
   comment add <text> [--card CARD]    comment on my card (or a linked one), signed as me
   comment list [<card>]               comments on my card (or a linked one)
   send <card> <text>                  delivered when that agent is between turns
+  spawn <task> [--agent A] [--title T] [--worktree BRANCH]
+                                      new linked card that works on <task> and
+                                      reports back to mine with `send`
+                                      (a human outside a card adds --card CARD)
 
 Cards may be given by id or unique id prefix; columns by id or title.
 Uses $MUSTER_HOME (default ~/Library/Application Support/Muster, or
@@ -389,6 +393,27 @@ async fn run(args: Vec<String>) -> Result<i32, String> {
             let r: CardResult =
                 c.call(Method::CardHandoff(CardHandoffParams { id: card.id, agent_id: a.get("--agent") })).await?;
             println!("{}  {}  {}", r.card.id, r.card.status.as_str(), r.card.title);
+        }
+        ("spawn", _) => {
+            let a = Args::parse(&args[1..])?;
+            let parent = match a.get("--card") {
+                Some(k) => resolve_card(&mut c, &k).await?.id,
+                None => me().ok_or("run inside a card, or pass --card <card>")?,
+            };
+            let prompt = a.pos.join(" ");
+            if prompt.trim().is_empty() {
+                return Err(format!("missing task\n\n{USAGE}"));
+            }
+            let r: CardResult = c
+                .call(Method::CardSpawn(CardSpawnParams {
+                    id: parent,
+                    prompt,
+                    agent_id: a.get("--agent"),
+                    title: a.get("--title"),
+                    worktree: a.get("--worktree").map(|branch| WorktreeSpec { branch }),
+                }))
+                .await?;
+            println!("{}  {}  {}  {}", r.card.id, r.card.status.as_str(), r.card.agent_id, r.card.title);
         }
         ("attach", _) => {
             let a = Args::parse(&args[1..])?;

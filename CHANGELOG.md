@@ -4,6 +4,12 @@ Notable changes in each Muster release. Releases are on the [releases page](http
 
 Until the app's version string is wired up, Muster reports 0.1.0 in every build. The release tag is the real version.
 
+## Unreleased
+
+### New
+
+- **Agents can hand subtasks to other agents.** From inside a card, `muster spawn "task" --agent cursor` starts a new card, linked to the caller, that works on the task with any supported agent (Claude Code, Cursor, Codex, opencode, Gemini). When it is done, it sends its result back to the card that started it. `--worktree BRANCH` gives the new card its own worktree; `--title` names it. Spawns and handoffs together are limited to 3 new cards per card every 10 minutes.
+
 ## v0.1.4 (2026-11-27)
 
 ### New

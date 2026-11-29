@@ -307,6 +307,7 @@ ProcStats {memBytes, cpuPercent, processes}
 | `message.send` | `{cardId, fromCardId?, text}` | `{message}` |
 | `message.cancel` | `{id}` | `{}` (`conflict` if already delivered) |
 | `card.handoff` | `{id, agentId?}` | `{card}` |
+| `card.spawn` | `{id, prompt, agentId?, title?, worktree?: {branch}}` | `{card}` |
 
 ### Events
 
@@ -349,6 +350,13 @@ ProcStats {memBytes, cpuPercent, processes}
 - **Handoff** creates a card in the same column and cwd (same branch), titled
   `Continue: <title>`, linked to the original, and starts it with a prompt that tells
   the agent to read the original through `muster context read`.
+- **Spawn** creates a card in the parent's column, linked to it, and starts it on its own
+  task. It runs in the parent's cwd (and branch) or, with `worktree`, in a new worktree of
+  the project. The agent defaults to the parent's (`shell` is refused); the title is
+  `title`, else the task's first line. The task is sanitised like a message and limited to
+  8000 characters; the prompt starts with a fixed line `[Muster task from card <id>
+  "<title>"]`, then the task, then instructions to report back with `muster send <id>`.
+  If the session fails to start, the linked draft is kept and the error returned.
 - Sessions get `MUSTER_HOME` and `MUSTER_CLI` (path of the `muster` CLI) in their
   environment, next to `MUSTER_CARD_ID`; the CLI uses `MUSTER_CARD_ID` as "me".
 - Agents learn about the CLI per launch, without any write to their own config or the
@@ -477,7 +485,8 @@ rejected for a missing or wrong card secret).
   - `message.send` to a linked card;
   - `card.get` of itself or a linked card; `board.get` of its own project, showing only
     itself and linked cards;
-  - `card.move` and `card.handoff` of itself; `card.update` of its own `notes` only;
+  - `card.move`, `card.handoff` and `card.spawn` of itself; `card.update` of its own
+    `notes` only;
   - `comment.list` and `comment.add` on itself or a linked card (round 6).
 
   Everything else (approvals, terminal and session methods, projects, columns, links,
@@ -513,7 +522,8 @@ reveals where that is). A real boundary needs the agent's own sandbox to deny
   default `http://localhost:1420` and `http://127.0.0.1:1420`). After 10 failed `hello`
   attempts within a minute, further bad attempts are answered slowly ("too many failed
   attempts") until the minute has passed; a valid token is always accepted.
-- `card.handoff`: at most 3 per card per 10 minutes (`unavailable` beyond).
+- `card.handoff` and `card.spawn`: together at most 3 per card per 10 minutes
+  (`unavailable` beyond).
 - Without tmux the daemon stays up, reports a `tmux_missing` notice and refuses session
   operations with `unavailable`.
 - Before remote access (phase 8) the single master token must be replaced by per-device

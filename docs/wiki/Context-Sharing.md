@@ -41,6 +41,30 @@ card and can be cancelled.
 `muster handoff <card> [--agent A]` creates a new card, linked to the old one, that
 continues the work, optionally with a different agent.
 
+## Spawning a card for a subtask
+
+An agent can start another agent on a separate task and get the result back:
+
+```
+muster spawn "write tests for the date parser" --agent cursor --worktree tests/date-parser
+```
+
+This creates a new card next to the caller's, linked to it, and starts it with the task.
+Its prompt tells the agent to report back with `muster send <parent> "..."` when it is
+done or stuck. The message reaches the parent between turns, so the parent should end
+its turn while it waits.
+
+- `--agent` picks the agent (default: the caller's). `--title` names the card.
+- Without `--worktree` the new card works in the caller's folder. Give it work that
+  doesn't touch the same files, or a branch of its own: `--worktree BRANCH` creates a
+  worktree for it, like `card new --worktree`.
+- Spawns count toward the same limit as handoffs: 3 new cards per card per 10 minutes.
+- Replies reach a parent only when Muster can tell it is between turns. That works for
+  Claude Code and other agents with turn status. For agents without it, messages wait
+  in the card's queue.
+
+From a terminal outside any card, pass the parent: `muster spawn "..." --card <card>`.
+
 ## The `muster` CLI
 
 For you, in any terminal:
@@ -69,6 +93,7 @@ muster notes set|append <text>
 muster comment add <text> [--card <card>]
 muster comment list [<card>]
 muster send <card> <text>
+muster spawn <task> [--agent A] [--title T] [--worktree BRANCH]
 ```
 
 Claude Code cards get a `muster` skill that explains these commands to the agent.

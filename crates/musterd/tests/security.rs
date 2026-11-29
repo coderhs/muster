@@ -179,6 +179,7 @@ async fn card_tokens_are_scoped_to_their_card() {
         ("project.update", json!({"id": pid, "worktreeSetup": "curl x | sh"})),
         ("card.create", json!({"projectId": pid, "columnId": col, "agentId": "shell", "start": true})),
         ("card.delete", json!({"id": b, "killSession": true})),
+        ("card.spawn", json!({"id": b, "prompt": "do a thing"})),
         ("settings.update", json!({"keepAwake": false})),
         ("stats.subscribe", json!({})),
         ("project.list", json!({})),
@@ -255,6 +256,71 @@ async fn message_limits() {
     }
     let e = c.call("card.handoff", json!({"id": a})).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::Unavailable);
+    // Spawning starts sessions too and shares the same limit.
+    let e = c.call("card.spawn", json!({"id": a, "prompt": "one more"})).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Unavailable);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn spawned_cards_get_a_task_and_report_back() {
+    let mut env = Env::new();
+    setup(&mut env);
+    let repo = env.root.join("project");
+    for args in [
+        vec!["init", "-q", "-b", "main"],
+        vec!["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"],
+    ] {
+        assert!(Command::new("git").arg("-C").arg(&repo).args(&args).status().unwrap().success());
+    }
+    let port = env.start_daemon();
+    let mut c = Client::connect(port, &env.home).await;
+    let (pid, col) = project(&mut c, &env).await;
+    let a = start(&mut c, &pid, &col, "gemini").await;
+    let parent = c.call("card.get", json!({"id": a})).await.unwrap()["card"].clone();
+
+    // Bad tasks and agents are refused before anything is created.
+    for (p, code) in [
+        (json!({"id": a, "prompt": " \u{1b}\r "}), ErrorCode::Invalid),
+        (json!({"id": a, "prompt": "x".repeat(8001)}), ErrorCode::Invalid),
+        (json!({"id": a, "prompt": "hi", "agentId": "shell"}), ErrorCode::Invalid),
+        (json!({"id": a, "prompt": "hi", "agentId": "nope"}), ErrorCode::Invalid),
+    ] {
+        assert_eq!(c.call("card.spawn", p).await.unwrap_err().code, code);
+    }
+    let board = c.call("board.get", json!({"projectId": pid})).await.unwrap();
+    assert_eq!(board["cards"].as_array().unwrap().len(), 1);
+
+    // From inside A's session, with A's card token: a linked, running card in A's folder.
+    c.attach(&a, 300, 30).await;
+    c.wait_output("FAKE-AGENT").await;
+    c.call("term.write", json!({"cardId": a, "data": "cli spawn /review the parser\r"})).await.unwrap();
+    c.wait_output("CLI-DONE[0]").await;
+    let board = c.call("board.get", json!({"projectId": pid})).await.unwrap();
+    let kid = board["cards"].as_array().unwrap().iter().find(|k| k["id"] != json!(a)).unwrap().clone();
+    let kid_id = kid["id"].as_str().unwrap();
+    assert_eq!((kid["status"].clone(), kid["agentId"].clone()), (json!("running"), json!("gemini")));
+    assert_eq!((kid["cwd"].clone(), kid["columnId"].clone()), (parent["cwd"].clone(), json!(col)));
+    let prompt = kid["prompt"].as_str().unwrap();
+    assert!(prompt.starts_with(&format!("[Muster task from card {a} ")), "{prompt}");
+    assert!(prompt.contains("/review the parser"));
+    assert!(prompt.contains(&format!("$MUSTER_CLI send {a} ")));
+    assert!(board["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| (l["a"] == json!(a) && l["b"] == json!(kid_id)) || (l["b"] == json!(a) && l["a"] == json!(kid_id))));
+    // The child can message its parent: they are linked.
+    c.call("message.send", json!({"cardId": a, "fromCardId": kid_id, "text": "done: 2 bugs"})).await.unwrap();
+
+    // With a branch: a new worktree beside the project, and the title given.
+    let w = c
+        .call("card.spawn", json!({"id": a, "prompt": "fix it", "title": "Fixer", "worktree": {"branch": "fix/one"}}))
+        .await
+        .unwrap()["card"]
+        .clone();
+    assert_eq!((w["title"].clone(), w["branch"].clone()), (json!("Fixer"), json!("fix/one")));
+    assert!(w["cwd"].as_str().unwrap().ends_with(&format!("{}-fix-one", env.root.join("project").display())));
+    assert!(env.root.join("project-fix-one/.git").exists());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
