@@ -47,7 +47,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Casks/muster.rb
-          git diff --cached --quiet && { echo "cask already up to date"; exit 0; }
+          if git diff --cached --quiet; then
+            echo "cask already up to date; checking that the token can still push"
+            git push --dry-run
+            exit 0
+          fi
           git commit -m "muster ${TAG#v}"
           # Other projects publish to the same tap; take their commits first.
           git pull --rebase
