@@ -34,6 +34,7 @@ jobs:
       - name: Check it
         run: |
           brew tap-new --no-git local/check
+          brew trust --tap local/check
           mkdir -p "$(brew --repository local/check)/Casks"
           cp tap/Casks/muster.rb "$(brew --repository local/check)/Casks/"
           brew audit --cask --strict local/check/muster
