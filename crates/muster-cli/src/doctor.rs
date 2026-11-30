@@ -24,6 +24,8 @@ const AGENT_COMMANDS: &[(&str, &str)] = &[
     ("Gemini", "gemini"),
     ("GitHub Copilot", "copilot"),
     ("Grok", "grok"),
+    ("Qwen Code", "qwen"),
+    ("Pi", "pi"),
 ];
 
 /// What the report found on the tmux server, kept apart from the text so the

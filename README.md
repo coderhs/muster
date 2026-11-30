@@ -1,7 +1,7 @@
 # Muster
 
 A macOS and Linux app that runs coding-agent command-line tools (Claude Code, Codex, Cursor,
-opencode, Gemini, Antigravity, or a plain shell) as cards on a kanban board. Each card
+opencode, Gemini, Antigravity, Qwen Code, Pi, or a plain shell) as cards on a kanban board. Each card
 is a live terminal session. A tracker shows which sessions are waiting for you, which
 are finished and which are still working.
 

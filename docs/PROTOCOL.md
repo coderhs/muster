@@ -42,7 +42,7 @@ Card     {id, projectId, columnId, rank, title, agentId, cwd, branch?, prompt?, 
            priority: "low" | "medium" | "high" | "urgent"
 Agent    {id, label, color, installed}
            id: "claude" | "codex" | "cursor" | "opencode" | "antigravity" | "gemini" |
-               "copilot" | "grok" | "shell" | "custom:<id>"
+               "copilot" | "grok" | "qwen" | "pi" | "shell" | "custom:<id>"
 ```
 
 `agentId: "shell"` is a plain login shell with no agent.
@@ -397,7 +397,7 @@ AgentAccount {agentId, installed, signedIn?, method?, detail?, defaultModel?, us
 ```
 
 - One entry per agent CLI (not the shell). `signedIn` is absent when Muster cannot tell
-  (Antigravity, Copilot, Grok). `method` is how it is signed in ("Claude account", "API
+  (Antigravity, Copilot, Grok, Qwen Code, Pi). `method` is how it is signed in ("Claude account", "API
   key", "ChatGPT", "Cursor account", "Google account", "opencode account"); `detail` is
   extra text such as opencode's providers or "free models only"; `defaultModel` is the
   model the CLI's own settings start with; `usageNote` says where limits come from or why

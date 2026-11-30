@@ -290,6 +290,8 @@ impl Default for AdapterRegistry {
             .with(Arc::new(crate::opencode::Opencode::default()))
             .with(Arc::new(crate::basic::Gemini::default()))
             .with(Arc::new(crate::basic::Antigravity::default()))
+            .with(Arc::new(crate::basic::Qwen::default()))
+            .with(Arc::new(crate::basic::Pi::default()))
     }
 }
 

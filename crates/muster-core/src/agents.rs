@@ -22,6 +22,8 @@ pub const AGENTS: &[AgentInfo] = &[
     AgentInfo { id: "gemini", label: "Gemini", color: "#8e75b2", command: Some("gemini") },
     AgentInfo { id: "copilot", label: "GitHub Copilot", color: "#6e40c9", command: Some("copilot") },
     AgentInfo { id: "grok", label: "Grok", color: "#222222", command: Some("grok") },
+    AgentInfo { id: "qwen", label: "Qwen Code", color: "#615ced", command: Some("qwen") },
+    AgentInfo { id: "pi", label: "Pi", color: "#3b9e8f", command: Some("pi") },
     AgentInfo { id: "shell", label: "Shell", color: "#888888", command: None },
 ];
 

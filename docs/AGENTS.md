@@ -419,6 +419,17 @@ turn completed. Two runs: `opencode run` once, plus read-only `opencode api` que
   `--add-dir`. No way to preset an id; no runs.
 - Both use terminal-activity status (`StatusSource::Terminal`).
 
+## Qwen Code (`qwen`) and Pi (`pi` 1.7.0)
+
+- Qwen Code: not installed here, no runs. It is a Gemini CLI fork; flags from its CLI
+  reference: `--session-id <id>`, `--resume <id>`, `-i <prompt>` (same shape as Gemini).
+- Pi: flags from `--help`: positional messages (after `--`), `--session-id <id>` ("use
+  the current directory's existing session with the ID, creating it otherwise"), so the
+  same flag starts and resumes. Its own session ids are UUIDs (v7); Muster passes a v4,
+  which Pi accepts. [run] Started a card, exited Pi, pressed Resume: the conversation
+  came back.
+- Both use terminal-activity status (`StatusSource::Terminal`).
+
 ## Hook authenticity (all hooked agents)
 
 Every card process has `MUSTER_HOOK_SOCK` in its environment, and an envelope names its

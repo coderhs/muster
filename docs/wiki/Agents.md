@@ -6,18 +6,18 @@ exposes.
 
 ## Summary
 
-| | Claude Code | Codex | Cursor | opencode | Gemini | Antigravity | Shell |
-|---|---|---|---|---|---|---|---|
-| Start with a prompt | yes | yes | yes | yes | yes | yes | command |
-| Resume | yes | yes | yes | yes | yes | no | – |
-| Status from | hooks | its session log | hooks | its local API | terminal activity | terminal activity | terminal activity |
-| "Needs you" | yes | no | no | no | by quiet time | by quiet time | – |
-| Answer approvals from the card | yes | no | no | no | no | no | – |
-| Chat view | yes | yes | text only | yes | no | no | – |
-| Context meter | yes | yes | tokens | tokens | no | no | – |
-| Usage limits | yes | from its log | no | no | no | no | – |
-| Model on the card | yes | yes | yes | yes | no | no | – |
-| Signed-in check | yes | yes | yes | yes | yes | no | – |
+| | Claude Code | Codex | Cursor | opencode | Gemini | Antigravity | Qwen Code | Pi | Shell |
+|---|---|---|---|---|---|---|---|---|---|
+| Start with a prompt | yes | yes | yes | yes | yes | yes | yes | yes | command |
+| Resume | yes | yes | yes | yes | yes | no | yes | yes | – |
+| Status from | hooks | its session log | hooks | its local API | terminal activity | terminal activity | terminal activity | terminal activity | terminal activity |
+| "Needs you" | yes | no | no | no | by quiet time | by quiet time | by quiet time | by quiet time | – |
+| Answer approvals from the card | yes | no | no | no | no | no | no | no | – |
+| Chat view | yes | yes | text only | yes | no | no | no | no | – |
+| Context meter | yes | yes | tokens | tokens | no | no | no | no | – |
+| Usage limits | yes | from its log | no | no | no | no | no | no | – |
+| Model on the card | yes | yes | yes | yes | no | no | no | no | – |
+| Signed-in check | yes | yes | yes | yes | yes | no | no | no | – |
 
 How well each row has been confirmed against the real tool is recorded in
 [`docs/AGENTS.md`](../AGENTS.md). Claude Code and Cursor were run for real; the others
@@ -50,6 +50,8 @@ are partly built from their documentation.
   view opens, not continuously.
 - **Gemini, Antigravity**: started and (for Gemini) resumed; status comes from
   terminal activity.
+- **Qwen Code, Pi**: started with a session id Muster picks, so they resume (checked
+  for Pi; Qwen Code is from its documentation); status comes from terminal activity.
 - **Shell**: a plain terminal card, optionally running a command.
 
 ## Sign-in check

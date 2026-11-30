@@ -604,7 +604,7 @@ pub fn write_guidance(home: &Path, cli: &Path) -> std::io::Result<Guidance> {
              - `$MUSTER_CLI card move --me <column>`: move your card, e.g. to `Done`.\n\
              - `$MUSTER_CLI send <card> \"text\"`: message another card. It is typed into that agent's \
              session when it is between turns; until then it waits.\n\
-             - `$MUSTER_CLI spawn \"task\" [--agent claude|cursor|codex|opencode|gemini] [--title T] \
+             - `$MUSTER_CLI spawn \"task\" [--agent claude|cursor|codex|opencode|gemini|qwen|pi] [--title T] \
              [--worktree BRANCH]`: start a new card, linked to yours, that works on the task with that \
              agent (default: yours) and reports back to you with `send` when it is done. Without \
              `--worktree` it works in your folder, so give it work that does not touch the files you \

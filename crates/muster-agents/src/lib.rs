@@ -93,7 +93,7 @@ pub mod types;
 pub use adapter::{
     find_on_path, now_ms, AdapterRegistry, AgentAdapter, Capabilities, HookConfig, LaunchSpec, SessionRef, StatusSource,
 };
-pub use basic::{Antigravity, Gemini};
+pub use basic::{Antigravity, Gemini, Pi, Qwen};
 pub use claude::ClaudeCode;
 pub use codex::Codex;
 pub use cursor::Cursor;

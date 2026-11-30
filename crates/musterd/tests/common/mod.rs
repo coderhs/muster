@@ -110,7 +110,9 @@ impl Env {
 
     pub fn start_daemon(&mut self) -> u16 {
         let _ = std::fs::remove_file(self.home.join("daemon.json"));
-        for agent in ["claude", "codex", "cursor-agent", "opencode", "gemini", "antigravity", "copilot", "grok"] {
+        for agent in
+            ["claude", "codex", "cursor-agent", "opencode", "gemini", "antigravity", "copilot", "grok", "qwen", "pi"]
+        {
             if self.root.join("bin").join(agent).exists() {
                 self.assert_fake(agent);
             }

@@ -240,7 +240,7 @@ fn opencode_session_and_messages() {
 #[test]
 fn registry_has_all_agents() {
     let r = AdapterRegistry::default();
-    for id in ["claude", "codex", "cursor", "opencode", "gemini", "antigravity"] {
+    for id in ["claude", "codex", "cursor", "opencode", "gemini", "antigravity", "qwen", "pi"] {
         assert!(r.get(id).is_some(), "{id}");
     }
     let g = r.get("gemini").unwrap();
@@ -254,4 +254,22 @@ fn registry_has_all_agents() {
         r.get("antigravity").unwrap().resume(&LaunchSpec::new("c", "/w"), "x").unwrap().args,
         ["--conversation", "x"]
     );
+
+    let q = r.get("qwen").unwrap();
+    let mut spec = LaunchSpec::new("c", "/w");
+    spec.session_id = q.new_session_id();
+    spec.prompt = Some("hi".into());
+    let cmd = q.launch(&spec).unwrap();
+    assert_eq!((cmd.program.as_str(), cmd.args[0].as_str()), ("qwen", "--session-id"));
+    assert_eq!(cmd.args[2..], ["-i", "hi"]);
+    assert_eq!(q.resume(&LaunchSpec::new("c", "/w"), "x").unwrap().args, ["--resume", "x"]);
+
+    let p = r.get("pi").unwrap();
+    let mut spec = LaunchSpec::new("c", "/w");
+    spec.session_id = p.new_session_id();
+    spec.prompt = Some("-v is broken".into());
+    let cmd = p.launch(&spec).unwrap();
+    assert_eq!((cmd.program.as_str(), cmd.args[0].as_str()), ("pi", "--session-id"));
+    assert_eq!(cmd.args[2..], ["--", "-v is broken"]);
+    assert_eq!(p.resume(&LaunchSpec::new("c", "/w"), "x").unwrap().args, ["--session-id", "x"]);
 }

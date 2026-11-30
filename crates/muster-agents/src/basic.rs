@@ -1,7 +1,7 @@
 //! Launch-and-resume adapters for CLIs without structured status (Gemini CLI,
-//! Antigravity). The daemon falls back to terminal activity for their status.
-//! Flags come from each CLI's `--help`; neither could run a turn on this machine (see
-//! docs/AGENTS.md), so resume is unverified.
+//! Antigravity, Qwen Code, Pi). The daemon falls back to terminal activity for their
+//! status. Flags come from each CLI's `--help` or documentation. Only Pi's resume has
+//! been run here (see docs/AGENTS.md); the others are unverified.
 
 use std::io;
 
@@ -31,6 +31,33 @@ pub struct Antigravity {
 impl Default for Antigravity {
     fn default() -> Self {
         Antigravity { program: "agy".into() }
+    }
+}
+
+/// Qwen Code `qwen` (a Gemini CLI fork, same flags): `--session-id <uuid>` starts a
+/// session with a chosen id, `--resume <id>` resumes, `-i <prompt>` runs a prompt and
+/// stays interactive.
+#[derive(Debug, Clone)]
+pub struct Qwen {
+    pub program: String,
+}
+
+impl Default for Qwen {
+    fn default() -> Self {
+        Qwen { program: "qwen".into() }
+    }
+}
+
+/// Pi coding agent `pi`: `--session-id <id>` uses the folder's session with that id,
+/// creating it otherwise, so the same flag starts and resumes. The prompt is positional.
+#[derive(Debug, Clone)]
+pub struct Pi {
+    pub program: String,
+}
+
+impl Default for Pi {
+    fn default() -> Self {
+        Pi { program: "pi".into() }
     }
 }
 
@@ -102,5 +129,77 @@ impl AgentAdapter for Antigravity {
     }
     fn resume(&self, spec: &LaunchSpec, session_id: &str) -> io::Result<CommandSpec> {
         Ok(cmd(&self.program, spec, vec!["--conversation".into(), session_id.into()]))
+    }
+}
+
+impl AgentAdapter for Qwen {
+    fn id(&self) -> &'static str {
+        "qwen"
+    }
+    fn label(&self) -> &'static str {
+        "Qwen Code"
+    }
+    fn capabilities(&self) -> Capabilities {
+        caps(true)
+    }
+    fn installed(&self) -> bool {
+        find_on_path(&self.program).is_some()
+    }
+    fn new_session_id(&self) -> Option<String> {
+        crate::claude::uuid_v4().ok()
+    }
+    fn launch(&self, spec: &LaunchSpec) -> io::Result<CommandSpec> {
+        let mut a = Vec::new();
+        if let Some(s) = &spec.session_id {
+            a.extend(["--session-id".into(), s.clone()]);
+        }
+        Ok(cmd(&self.program, spec, a))
+    }
+    fn resume(&self, spec: &LaunchSpec, session_id: &str) -> io::Result<CommandSpec> {
+        Ok(cmd(&self.program, spec, vec!["--resume".into(), session_id.into()]))
+    }
+}
+
+impl Pi {
+    fn command(&self, spec: &LaunchSpec, session_id: Option<&str>) -> CommandSpec {
+        let mut args = Vec::new();
+        if let Some(s) = session_id {
+            args.extend(["--session-id".into(), s.to_string()]);
+        }
+        args.extend(spec.extra_args.iter().cloned());
+        if let Some(p) = spec.prompt.as_ref().filter(|p| !p.trim().is_empty()) {
+            // `--` so a prompt starting with `-` or `@` is read as a message.
+            args.extend(["--".into(), p.clone()]);
+        }
+        CommandSpec {
+            program: spec.program.clone().unwrap_or_else(|| self.program.clone()),
+            args,
+            env: Vec::new(),
+            cwd: spec.cwd.clone(),
+        }
+    }
+}
+
+impl AgentAdapter for Pi {
+    fn id(&self) -> &'static str {
+        "pi"
+    }
+    fn label(&self) -> &'static str {
+        "Pi"
+    }
+    fn capabilities(&self) -> Capabilities {
+        caps(true)
+    }
+    fn installed(&self) -> bool {
+        find_on_path(&self.program).is_some()
+    }
+    fn new_session_id(&self) -> Option<String> {
+        crate::claude::uuid_v4().ok()
+    }
+    fn launch(&self, spec: &LaunchSpec) -> io::Result<CommandSpec> {
+        Ok(self.command(spec, spec.session_id.as_deref()))
+    }
+    fn resume(&self, spec: &LaunchSpec, session_id: &str) -> io::Result<CommandSpec> {
+        Ok(self.command(spec, Some(session_id)))
     }
 }
