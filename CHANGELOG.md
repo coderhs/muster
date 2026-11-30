@@ -4,6 +4,17 @@ Notable changes in each Muster release. Releases are on the [releases page](http
 
 Until the app's version string is wired up, Muster reports 0.1.0 in every build. The release tag is the real version.
 
+## Unreleased
+
+### New
+
+- **Qwen Code and Pi.** Both are in the agent picker when their commands (`qwen`, `pi`) are installed. Muster starts them with a prompt and a session id it chooses, so a card can be resumed after you exit the agent, after Muster stops it for sitting idle, or after a restart. Their status comes from terminal activity, as for Gemini. `muster doctor` lists them, and `muster spawn --agent qwen` or `--agent pi` hands them subtasks.
+- **File links with a line range** such as `path:114-116`, `#L12-L20` or `(lines 12-20)` now open the file viewer with the whole range highlighted. They used to keep only the first line. The range shows in the viewer's header and is copied with the path.
+
+### Docs
+
+- `docs/AGENTS.md` lists the files to change when adding another agent CLI.
+
 ## v0.1.5 (2026-11-29)
 
 ### New
