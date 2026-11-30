@@ -490,3 +490,27 @@ Fill in for each agent before calling it supported (`AgentAdapter` in
 12. **Hook authenticity**: pass `LaunchSpec::hook_secret` to the session as
     `MUSTER_HOOK_SECRET` and implement `transcript_root()`.
 13. **Facts recorded here**, each marked `[run]` or `[docs]`, with the CLI version.
+
+### Files to change
+
+The smallest useful integration (launch with a prompt, a session id Muster picks,
+resume, terminal-activity status) is what Gemini, Qwen Code and Pi have. For one like
+that, copy an adapter in `basic.rs` and touch these places:
+
+| Where | What |
+|---|---|
+| `crates/muster-agents/src/basic.rs` (or a new module for a deeper adapter) | The adapter: `id`, `label`, `capabilities`, `installed`, `new_session_id`, `launch`, `resume`. |
+| `crates/muster-agents/src/adapter.rs` | Add it to `AdapterRegistry::default()`. |
+| `crates/muster-agents/src/lib.rs` | Re-export it (`pub use basic::{...}`, or `pub mod` for a new module). |
+| `crates/muster-core/src/agents.rs` | An `AGENTS` entry: id, label, colour, executable. This is the list the picker shows; an agent with no adapter falls back to `launch_command` here. |
+| `crates/muster-cli/src/doctor.rs` | `AGENT_COMMANDS`, so `muster doctor` reports it (the CLI does not link `muster-core`). |
+| `crates/musterd/src/context.rs` | The `spawn --agent` list in the instructions given to agents. |
+| `crates/muster-agents/tests/other_agents.rs` | The id in `registry_has_all_agents`, plus asserts on the launch and resume argv. |
+| `crates/musterd/tests/common/mod.rs` | The executable in `start_daemon`'s fake-agent list. |
+| `crates/musterd/src/accounts.rs` | Optional: a sign-in check from the CLI's local state (never read a token). Without one, `signedIn` is left out. |
+| `crates/musterd/src/agents.rs` | Only if a capability must be overridden, as for Antigravity's resume. |
+| Docs | The agent id in `docs/PROTOCOL.md` (`Agent` and `AgentAccount`), the table and list in `docs/wiki/Agents.md`, the README's agent list, and a section here with the version and `[run]`/`[docs]` per fact. |
+
+Pass the prompt after an option terminator, or in a flag's value, so a prompt that
+starts with `-` is not read as an option. Check resume for real before calling it
+verified: start a card, exit the agent, press Resume and see the conversation return.

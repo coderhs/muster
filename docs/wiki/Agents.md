@@ -69,4 +69,6 @@ no limits are shown for them.
 An adapter lives in `crates/muster-agents`. It answers a small set of questions: how
 to launch, how to resume, how to install hooks for one launch, how to turn the tool's
 events into Muster events, and where the transcript is. Add the adapter, register it
-in the daemon's agent list, and record what was verified in `docs/AGENTS.md`.
+in the daemon's agent list, and record what was verified in `docs/AGENTS.md`. The
+checklist and the list of files to change are at the end of
+[`docs/AGENTS.md`](../AGENTS.md#files-to-change).
