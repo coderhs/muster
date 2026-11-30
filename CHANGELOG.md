@@ -15,6 +15,12 @@ Until the app's version string is wired up, Muster reports 0.1.0 in every build.
 
 - `docs/AGENTS.md` lists the files to change when adding another agent CLI.
 
+## Unreleased
+
+### Fixes
+
+- Opening a file link with a range of lines, such as `app/views/page.html.erb:114-116`, highlighted only the first line in the file viewer. The viewer now highlights the whole range, shows it in its header and copies it with **Copy path**. `#L114-L116` and `(lines 114-116)` work too.
+
 ## v0.1.5 (2026-11-29)
 
 ### New
