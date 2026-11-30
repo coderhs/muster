@@ -150,7 +150,7 @@ export function openTerminal(host: HTMLElement, client: MusterClient, cardId: st
                 text: ref.path,
                 decorations: { pointerCursor: true, underline: true },
                 activate: (ev: MouseEvent) => {
-                  if (isOpenChord(ev, isMac())) openFile({ path: ref.path, line: ref.line, col: ref.col });
+                  if (isOpenChord(ev, isMac())) openFile({ path: ref.path, line: ref.line, endLine: ref.endLine, col: ref.col });
                 },
               }))
             : undefined,

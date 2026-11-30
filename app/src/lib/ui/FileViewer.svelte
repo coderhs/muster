@@ -35,6 +35,8 @@
   });
   const matchSet = $derived(new Set(matches));
   const target = view.line && view.line > 0 ? view.line - 1 : -1;
+  // The last highlighted row: the end of a range such as `:114-116`, or the line itself.
+  const targetEnd = target >= 0 && view.endLine && view.endLine > view.line! ? view.endLine - 1 : target;
   const canEdit = !!app.platform.openInEditor;
 
   function close() {
@@ -92,7 +94,7 @@
   }
 
   function copyPath() {
-    const text = refLabel({ path: file?.path ?? view.path, line: view.line });
+    const text = refLabel({ path: file?.path ?? view.path, line: view.line, endLine: view.endLine });
     navigator.clipboard.writeText(text).then(
       () => app.toast(`Copied ${text}`, "info"),
       () => app.toast("Could not copy the path"),
@@ -126,7 +128,7 @@
   <header>
     <div class="name" title={file?.absPath ?? view.path}>
       <span class="path">{file?.path ?? view.path}</span>
-      {#if view.line}<span class="line">:{view.line}{view.col ? `:${view.col}` : ""}</span>{/if}
+      {#if view.line}<span class="line">:{view.line}{view.endLine ? `-${view.endLine}` : view.col ? `:${view.col}` : ""}</span>{/if}
     </div>
     <div class="find">
       <Icon name="search" size={12} />
@@ -156,7 +158,7 @@
     {:else}
       <div class="code" class:plain={file.content.length > MAX_HIGHLIGHT}>
         {#each lines as html, i (i)}
-          <div class="row" data-ln={i} class:target={i === target} class:match={matchSet.has(i)} class:current={i === current}>
+          <div class="row" data-ln={i} class:target={target >= 0 && i >= target && i <= targetEnd} class:match={matchSet.has(i)} class:current={i === current}>
             <span class="ln">{i + 1}</span><span class="src">{@html html || " "}</span>
           </div>
         {/each}

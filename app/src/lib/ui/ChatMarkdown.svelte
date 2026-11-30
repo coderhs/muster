@@ -46,7 +46,7 @@
     let at = 0;
     for (const r of found) {
       if (r.start > at) out.push({ s: s.slice(at, r.start) });
-      out.push({ s: s.slice(r.start, r.end), ref: { path: r.path, line: r.line, col: r.col } });
+      out.push({ s: s.slice(r.start, r.end), ref: { path: r.path, line: r.line, endLine: r.endLine, col: r.col } });
       at = r.end;
     }
     if (at < s.length) out.push({ s: s.slice(at) });

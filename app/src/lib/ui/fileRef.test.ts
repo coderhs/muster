@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findRefs, parseRef } from "./fileRef";
+import { findRefs, parseRef, refLabel } from "./fileRef";
 
 const refs = (t: string, loose = false) => findRefs(t, loose).map(({ path, line, col }) => ({ path, line, col }));
 
@@ -44,8 +44,27 @@ describe("file references", () => {
     expect(parseRef("foo()")).toBeNull();
   });
 
+  it("reads line ranges", () => {
+    const span = (t: string) => findRefs(t, true).map(({ path, line, endLine }) => ({ path, line, endLine }));
+    expect(span("see app/views/page.html.erb:114-116 now")).toEqual([{ path: "app/views/page.html.erb", line: 114, endLine: 116 }]);
+    expect(span("docs/GUIDE.md#L40-L52 and docs/GUIDE.md#L7-9")).toEqual([
+      { path: "docs/GUIDE.md", line: 40, endLine: 52 },
+      { path: "docs/GUIDE.md", line: 7, endLine: 9 },
+    ]);
+    expect(span("src/a.py (lines 3-5)")).toEqual([{ path: "src/a.py", line: 3, endLine: 5 }]);
+    expect(span("src/a.rs:20-10 and src/b.rs:4-4")).toEqual([
+      { path: "src/a.rs", line: 20, endLine: undefined },
+      { path: "src/b.rs", line: 4, endLine: undefined },
+    ]);
+    expect(span("src/a.rs:12:4")).toEqual([{ path: "src/a.rs", line: 12, endLine: undefined }]);
+    expect(parseRef("src/lib/a.ts:10-12")).toEqual({ path: "src/lib/a.ts", line: 10, endLine: 12, col: undefined });
+    expect(refLabel({ path: "src/a.rs", line: 10, endLine: 12 })).toBe("src/a.rs:10-12");
+  });
+
   it("gives the matched span", () => {
     const [r] = findRefs("at src/a.rs:3 ok");
     expect([r.start, r.end]).toEqual([3, 13]);
+    const [q] = findRefs("at src/a.rs:3-5 ok");
+    expect([q.start, q.end]).toEqual([3, 15]);
   });
 });

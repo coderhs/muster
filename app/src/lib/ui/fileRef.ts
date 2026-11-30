@@ -1,10 +1,12 @@
 // File paths in agents' text and terminal output, such as `src/lib.rs:932`,
-// `./app/main.ts:12:4`, `docs/AGENTS.md#L40` or `/Users/me/x.py (line 3)`, for the
-// file viewer.
+// `src/lib.rs:932-940`, `./app/main.ts:12:4`, `docs/AGENTS.md#L40-L52` or
+// `/Users/me/x.py (line 3)`, for the file viewer.
 
 export interface FileRef {
   path: string;
   line?: number;
+  /** The last line of a range such as `:114-116` (inclusive), after `line`. */
+  endLine?: number;
   col?: number;
 }
 
@@ -29,11 +31,12 @@ const EXTS = new Set(
 const NAME_RE = /^(?:[A-Z][a-z]*(?:[A-Z][a-z]*)*file|Dockerfile\.[\w.-]+|LICENSE|CODEOWNERS)$/;
 
 // A path: optional `~/`, `./`, `../` or `/`, folders, then a name with an ending (or a
-// known name). Then a line: `:12`, `:12:4`, `#L12`, `#L12-L20` or ` (line 12)`.
+// known name). Then a line: `:12`, `:12:4`, `:12-20`, `#L12`, `#L12-L20`, ` (line 12)`
+// or ` (lines 12-20)`.
 // A name without an ending (`bin/rails`) is matched too, and kept only when it is a
 // known kind of name or comes with both a folder and a line.
 const PATH = String.raw`(?:~\/|\.{1,2}\/|\/)?(?:[\w@+\-.]+\/)*(?:[\w@+\-.]*\.[A-Za-z][\w]{0,11}|[\w@+\-]+)`;
-const LINE = String.raw`(?::(\d+)(?::(\d+))?|#L(\d+)(?:-L?\d+)?| \(line (\d+)\))?`;
+const LINE = String.raw`(?::(\d+)(?:-(\d+)|:(\d+))?|#L(\d+)(?:-L?(\d+))?| \(lines? (\d+)(?:[-–](\d+))?\))?`;
 const RE = new RegExp(String.raw`(?<![\w/.~\-:@])(${PATH})${LINE}(?![\w/])`, "g");
 
 const num = (s: string | undefined) => (s ? Number(s) : undefined);
@@ -47,8 +50,11 @@ export function findRefs(text: string, loose = false): FoundRef[] {
   const out: FoundRef[] = [];
   for (const m of text.matchAll(RE)) {
     const path = m[1];
-    const line = num(m[2] ?? m[4] ?? m[5]);
-    const col = num(m[3]);
+    const line = num(m[2] ?? m[5] ?? m[7]);
+    const end = num(m[3] ?? m[6] ?? m[8]);
+    // A backwards or one-line range is just its first line.
+    const endLine = line !== undefined && end !== undefined && end > line ? end : undefined;
+    const col = num(m[4]);
     const name = path.slice(path.lastIndexOf("/") + 1);
     const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
     const named = NAME_RE.test(name);
@@ -61,7 +67,7 @@ export function findRefs(text: string, loose = false): FoundRef[] {
     if (name.startsWith(".") && name.length < 3) continue;
     // A URL's host (`github.com/...`) is not a folder of the project.
     if (folder && !path.startsWith(".") && !path.startsWith("/") && !path.startsWith("~") && /^[\w-]+\.(com|org|net|io|dev|app|ai|co)\//i.test(path)) continue;
-    out.push({ path, line, col, start: m.index!, end: m.index! + m[0].length });
+    out.push({ path, line, endLine, col, start: m.index!, end: m.index! + m[0].length });
   }
   return out;
 }
@@ -71,11 +77,12 @@ export function parseRef(text: string): FileRef | null {
   const t = text.trim();
   const r = findRefs(t, true);
   if (r.length !== 1 || r[0].start !== 0 || r[0].end !== t.length) return null;
-  const { path, line, col } = r[0];
-  return { path, line, col };
+  const { path, line, endLine, col } = r[0];
+  return endLine ? { path, line, endLine, col } : { path, line, col };
 }
 
-/** `path:line` for copying. */
+/** `path:line` or `path:line-end` for copying. */
 export function refLabel(r: FileRef): string {
-  return r.line ? `${r.path}:${r.line}` : r.path;
+  if (!r.line) return r.path;
+  return r.endLine ? `${r.path}:${r.line}-${r.endLine}` : `${r.path}:${r.line}`;
 }
