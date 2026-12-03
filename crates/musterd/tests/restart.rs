@@ -138,10 +138,16 @@ async fn session_survives_daemon_restart() {
     assert_eq!(board["cards"][0]["hasSession"], false);
     // The output did not end with tmux's screen-clearing exit sequence.
     assert!(!String::from_utf8_lossy(&c.output).contains("[exited]"));
+    // The card keeps the failure and the last lines the session showed.
+    let failed = &board["cards"][0]["failedExit"];
+    assert_eq!(failed["code"], 5, "{failed}");
+    let output = failed["output"].as_str().unwrap();
+    assert!(output.contains("still-42") && !output.contains("Pane is dead"), "{output}");
 
-    // Starting it again launches a new session.
+    // Starting it again launches a new session and forgets the failure.
     let card = c.call("card.start", json!({"id": card_id})).await.unwrap();
     assert_eq!(card["card"]["status"], "running");
+    assert!(card["card"].get("failedExit").is_none(), "{}", card["card"]);
     c.call("card.delete", json!({"id": card_id})).await.unwrap_err();
     c.call("card.delete", json!({"id": card_id, "killSession": true})).await.unwrap();
     let board = c.call("board.get", json!({"projectId": project_id})).await.unwrap();

@@ -1055,6 +1055,9 @@ pub(crate) async fn start_card(st: &Arc<State>, card: Card) -> Result<Card> {
     if card.idle_stopped_at.is_some() || card.idle_kept.is_some() {
         st.store.lock().unwrap().set_idle_stopped(&card.id, None)?;
     }
+    if card.failed_exit.is_some() {
+        st.store.lock().unwrap().set_failed_exit(&card.id, None)?;
+    }
     let card = st.store.lock().unwrap().set_status(&card.id, CardStatus::Running)?;
     drop(creating);
     if setup.is_some() {

@@ -181,8 +181,9 @@ through it, or check whether it has already exited before signalling.
 
 ## 8. LOW: pane output can set the viewer's clipboard
 
-> **Fixed.** `set-clipboard` is `off` by default. A setting switches it to `external`
-> for users who want programs in a card to copy to the clipboard.
+> **Fixed.** `set-clipboard` is `external` by default: text the user selects in tmux
+> reaches the clipboard, but programs in a card cannot set it. A setting switches it to
+> `on` for users who want programs in a card to copy to the clipboard.
 
 `set -g set-clipboard on` (`tmux.rs:140`) forwards OSC 52 from any program in a card to the
 attached client. Agent output, or a file it `cat`s, can then replace the clipboard with a

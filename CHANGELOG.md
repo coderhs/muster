@@ -4,6 +4,17 @@ Notable changes in each Muster release. Releases are on the [releases page](http
 
 Until the app's version string is wired up, Muster reports 0.1.0 in every build. The release tag is the real version.
 
+## Unreleased
+
+### New
+
+- **Delete from the card's right-click menu.** It asks first, as the Delete button inside the card does.
+
+### Fixes
+
+- When an agent exited with an error, for example because its CLI needed an update, the card only said the session ended, and what the agent printed was lost unless the card was open at the time. The card now shows the exit code and the last line printed. Open it to see the end of the output, with **Copy output**. Starting the card again clears it.
+- Text selected in a card's terminal could not be copied: a drag selected it in tmux, which kept it to itself. Letting go of a drag now puts the text on the clipboard. Programs in cards still cannot set the clipboard unless you allow it in Settings. Before, that setting did not work either. ⌘C also copies an Option-drag selection.
+
 ## v0.1.6 (2026-12-03)
 
 ### New

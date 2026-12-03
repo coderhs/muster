@@ -20,6 +20,14 @@ export function reasonLabel(r: string | null | undefined, exitCode?: number | nu
   return REASON_LABEL[r as NeedsYouReason] ?? r.replace(/_/g, " ");
 }
 
+/** One line for a failed session: its exit code and the last thing it printed. */
+export function failedExitLine(f: { code: number; output: string }, max = 140): string {
+  const last = f.output.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
+  const head = `Exited with code ${f.code}`;
+  if (!last) return head;
+  return `${head}: ${last.length > max ? `${last.slice(0, max - 1)}…` : last}`;
+}
+
 /** 0..100, or null when the daemon gave nothing usable. */
 export function contextPercent(c: ContextInfo | null | undefined): number | null {
   if (!c) return null;

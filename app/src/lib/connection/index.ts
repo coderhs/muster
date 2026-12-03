@@ -26,6 +26,8 @@ export interface Platform {
   openUrl(url: string): Promise<void>;
   /** Paths of files on the clipboard (copied in the Finder), when the host can tell. */
   clipboardFiles?: () => Promise<string[]>;
+  /** Puts text on the clipboard without a user gesture; false when the host cannot. */
+  writeClipboard?: (text: string) => Promise<boolean>;
   /** Version and build commit of the desktop app. */
   appInfo?: () => Promise<AppInfo>;
   /** Start the daemon on request (the desktop shell can; a browser cannot). */

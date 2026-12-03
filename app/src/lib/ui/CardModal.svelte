@@ -126,6 +126,21 @@
   let mountGen = 0;
   let closed = false;
 
+  /** The host writes without a user gesture (WebKit asks the page for one); else the page tries. */
+  async function copyText(text: string, done: string) {
+    try {
+      if (!(await app.platform.writeClipboard?.(text))) await navigator.clipboard.writeText(text);
+      app.toast(done, "info");
+    } catch {
+      app.toast("Could not copy to the clipboard");
+    }
+  }
+
+  function copyFailure() {
+    const text = card?.failedExit?.output;
+    if (text) void copyText(text, "Copied the output");
+  }
+
   // ---- terminal lifecycle ----
   function mountTerminal() {
     term?.dispose();
@@ -141,6 +156,7 @@
         onError: (m) => (termError = m),
         onSize: (cols, rows) => (size = { cols, rows }),
         clipboardFiles: app.platform.clipboardFiles,
+        copyText: (text) => void copyText(text, "Copied"),
         // Claude Code binds Ctrl+Enter to "send now".
         extendedCtrlEnter: card.agentId === "claude",
         openUrl: (url) => void app.platform.openUrl(url).catch((e) => app.toast(`Could not open the link: ${e instanceof Error ? e.message : e}`)),
@@ -410,7 +426,13 @@
           <div class="term" class:hidden={!termShown} bind:this={termHost}></div>
           {#if !termShown}
             <div class="noterm">
-              {#if card.restorable}
+              {#if card.failedExit}
+                <p><b>{agent?.label ?? "The agent"} exited with code {card.failedExit.code}.</b>{card.failedExit.output ? " The end of its output:" : ""}</p>
+                {#if card.failedExit.output}
+                  <pre class="prompt failout">{card.failedExit.output}</pre>
+                  <button class="btn small" onclick={copyFailure}>Copy output</button>
+                {/if}
+              {:else if card.restorable}
                 <p>This session was interrupted (the {computer()} restarted or tmux stopped). Restoring replays its scrollback and resumes the agent's conversation.</p>
               {:else if card.status === "draft"}
                 <p>This card is a draft. Starting it launches <b>{agent.label}</b>{card.prompt ? " with its prompt" : ""}.</p>
@@ -429,6 +451,7 @@
             <div class="exit">
               <Icon name="stop" size={12} />
               {#if isSleeping(card)}Stopped after sitting idle.{:else}Session ended{exitInfo.code != null ? ` (exit ${exitInfo.code})` : ""}.{/if}
+              {#if card.failedExit?.output}<button class="btn small" onclick={copyFailure}>Copy output</button>{/if}
               <button class="btn small" disabled={starting} onclick={start}>{canResume ? "Resume" : "Start again"}</button>
             </div>
           {/if}
@@ -816,6 +839,12 @@
   }
   .noterm p {
     margin: 0;
+  }
+  .failout {
+    max-width: min(720px, 100%);
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
   }
   .prompt {
     max-width: 560px;

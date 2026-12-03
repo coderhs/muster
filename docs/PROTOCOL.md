@@ -517,7 +517,9 @@ reveals where that is). A real boundary needs the agent's own sandbox to deny
 - Card processes run without `TMUX`/`TMUX_PANE`, so tmux commands inside a card cannot
   reach Muster's tmux server.
 - `Settings.clipboardPassthrough` (default `false`): whether programs in cards may set
-  the viewer's clipboard (OSC 52).
+  the viewer's clipboard (OSC 52; tmux `set-clipboard on`). Off, tmux runs with
+  `set-clipboard external`: only text the user copies in tmux (a mouse drag) is sent to
+  the viewer as OSC 52, which the app's terminal puts on the clipboard.
 - Origins: `tauri://localhost` and the dev origins in `MUSTER_DEV_ORIGINS` (exact;
   default `http://localhost:1420` and `http://127.0.0.1:1420`). After 10 failed `hello`
   attempts within a minute, further bad attempts are answered slowly ("too many failed
@@ -973,3 +975,12 @@ carries none.
 Opening a file in an editor is done by the desktop shell (Tauri commands
 `list_editors`, `get_editor`, `set_editor`, `open_in_editor`, `reveal_file`), not the
 daemon, so it is unavailable over remote access.
+
+## Round 18: a failed session's output
+
+Cards gain `failedExit?: { code, output, at }` when their session ends with a non-zero
+exit status (130, Ctrl+C, does not count). `output` is the end of what the session
+showed, as plain text: at most 40 lines and 4 KiB, without tmux's "Pane is dead" line.
+tmux's `pane-died` hook saves it before it removes the session. It is cleared when the
+card starts again. The app shows the last line on the card and the whole output, with
+a Copy button, in the card.

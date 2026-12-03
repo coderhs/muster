@@ -10,7 +10,7 @@
   import ContextMeter from "./ContextMeter.svelte";
   import StatsChip from "./StatsChip.svelte";
   import { useApp } from "../state/context";
-  import { caps, reasonLabel } from "../agent/agent";
+  import { caps, failedExitLine, reasonLabel } from "../agent/agent";
 
   let {
     card,
@@ -67,6 +67,9 @@
   </div>
   {#if card.status === "needs_you" && card.needsYouReason && !card.pendingApproval}
     <div class="reason">{reasonLabel(card.needsYouReason, card.setup?.exitCode)}</div>
+  {/if}
+  {#if card.failedExit && !card.hasSession}
+    <div class="reason failed" title={card.failedExit.output}>{failedExitLine(card.failedExit)}</div>
   {/if}
   {#if card.pendingApproval}
     <ApprovalBar {card} compact />
@@ -171,6 +174,15 @@
     font-size: 11.5px;
     color: var(--s-needs);
     margin: -2px 0 0 26px;
+  }
+  .reason.failed {
+    color: var(--danger);
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    word-break: break-word;
   }
   .unread-dot {
     flex: none;

@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use muster_proto::{
-    Author, AuthorKind, Card, CardStatus, Column, ColumnCategory, ColumnSort, Comment, Device, ErrorCode, Link,
-    Message, Priority, Project,
+    Author, AuthorKind, Card, CardStatus, Column, ColumnCategory, ColumnSort, Comment, Device, ErrorCode, FailedExit,
+    Link, Message, Priority, Project,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
@@ -247,6 +247,10 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE bot_triggers ADD COLUMN needs_approval INTEGER NOT NULL DEFAULT 0;
     "#,
+    // v15: how the last session ended when it failed
+    r#"
+    ALTER TABLE cards ADD COLUMN failed_exit TEXT;
+    "#,
 ];
 
 /// Ranges whose written summary is kept per card and per project; the oldest go first.
@@ -340,7 +344,7 @@ const CARD_COLS: &str = "id, project_id, column_id, rank, title, agent_id, cwd, 
      priority, due_at, agent_session_id, status, status_since, turn_started_at, last_activity_at, \
      unread, created_at, updated_at, needs_you_reason, pending_approval, context, title_source, setup, restorable, \
      (SELECT COUNT(*) FROM comments WHERE comments.card_id = cards.id), notes_edited_by, notes_edited_at, model, \
-     keep_running, idle_stopped_at, idle_kept, last_message";
+     keep_running, idle_stopped_at, idle_kept, last_message, failed_exit";
 
 const COMMENT_COLS: &str =
     "id, card_id, author_kind, author_card_id, author_agent_id, author_card_title, text, created_at";
@@ -401,6 +405,7 @@ fn card_from_row(r: &Row) -> rusqlite::Result<Card> {
         idle_stopped_at: r.get(31)?,
         idle_kept: r.get(32)?,
         last_message: r.get(33)?,
+        failed_exit: r.get::<_, Option<String>>(34)?.and_then(|s| serde_json::from_str(&s).ok()),
     })
 }
 
@@ -889,6 +894,7 @@ impl Store {
             idle_stopped_at: None,
             idle_kept: None,
             last_message: None,
+            failed_exit: None,
         };
         self.conn
             .execute(
@@ -1554,6 +1560,13 @@ impl Store {
 
     pub fn set_model(&mut self, id: &str, model: Option<&str>) -> Result<()> {
         self.conn.execute("UPDATE cards SET model = ?2 WHERE id = ?1", params![id, model]).map_err(sql_err)?;
+        Ok(())
+    }
+
+    /// Records how the card's session failed, or (`None`) clears it.
+    pub fn set_failed_exit(&mut self, id: &str, exit: Option<&FailedExit>) -> Result<()> {
+        let json = exit.map(|e| serde_json::to_string(e).unwrap_or_default());
+        self.conn.execute("UPDATE cards SET failed_exit = ?2 WHERE id = ?1", params![id, json]).map_err(sql_err)?;
         Ok(())
     }
 

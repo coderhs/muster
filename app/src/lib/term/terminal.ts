@@ -14,6 +14,7 @@ import { CTRL_ENTER, isCtrlEnter, isNewlineChord } from "./keys";
 import { isOpenChord, pathsForPaste, refsAround, webUrl, type Row } from "./links";
 import { findRefs, type FileRef } from "../ui/fileRef";
 import { touchScroll } from "./touchScroll";
+import { osc52Text } from "./osc52";
 
 const DARK: ITheme = {
   background: "#18181a",
@@ -77,6 +78,8 @@ export interface TermCallbacks {
    * a plain shell would print it as text.
    */
   extendedCtrlEnter?: boolean;
+  /** Text the user copied in the terminal (a drag in tmux, sent back as OSC 52). */
+  copyText?: (text: string) => void;
   /** Paths of the files on the clipboard, when the host can tell. */
   clipboardFiles?: () => Promise<string[]>;
 }
@@ -158,6 +161,12 @@ export function openTerminal(host: HTMLElement, client: MusterClient, cardId: st
       },
     });
   }
+  // tmux's copy of what the user selected: on the clipboard, as in a native terminal.
+  term.parser.registerOscHandler(52, (data) => {
+    const text = osc52Text(data);
+    if (text) cb.copyText?.(text);
+    return true;
+  });
   term.open(host);
   // The GPU renderer keeps every cell on an exact grid and draws box and block
   // characters itself, as a native terminal does. Without WebGL the DOM renderer stays.
@@ -266,6 +275,15 @@ export function openTerminal(host: HTMLElement, client: MusterClient, cardId: st
           term.selectAll();
           ev.preventDefault();
           return false;
+        case "c":
+          // A selection made in the terminal itself (Option-drag, or ⌘A).
+          if (term.hasSelection()) {
+            const text = term.getSelection();
+            if (text) void navigator.clipboard?.writeText(text).catch(() => {});
+            ev.preventDefault();
+            return false;
+          }
+          break;
       }
       // Every other Cmd chord (copy, paste, close, ...) belongs to the app, not the shell.
       return false;

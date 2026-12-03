@@ -82,6 +82,16 @@ export interface Card {
   idleKept?: string | null;
   /** The start of the agent's last reply, on one line, from when its latest turn ended. */
   lastMessage?: string | null;
+  /** The last session ended with a non-zero exit status; cleared when it starts again. */
+  failedExit?: FailedExit | null;
+}
+
+/** How a card's session ended when it failed. */
+export interface FailedExit {
+  code: number;
+  /** The last lines the session showed, as plain text. */
+  output: string;
+  at: number;
 }
 
 /** Who wrote a comment or edited notes. Set by the daemon, never by the client. */

@@ -362,6 +362,21 @@ pub struct Card {
     /// Kept until the next turn ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message: Option<String>,
+    /// The agent's last session ended with a non-zero exit status: the status and the
+    /// end of what it printed. Cleared when the session starts again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_exit: Option<FailedExit>,
+}
+
+/// How a card's session ended when it failed (`Card::failed_exit`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedExit {
+    pub code: i32,
+    /// The last lines the session showed, as plain text. Empty when tmux kept none.
+    #[serde(default)]
+    pub output: String,
+    pub at: i64,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -2197,6 +2212,7 @@ mod tests {
             idle_stopped_at: None,
             idle_kept: None,
             last_message: None,
+            failed_exit: None,
         };
         let v = serde_json::to_value(&card).unwrap();
         assert_eq!(v["status"], "needs_you");

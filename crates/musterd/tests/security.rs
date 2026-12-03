@@ -399,8 +399,11 @@ async fn clipboard_off_by_default_and_hello_lockout() {
         let o = Command::new("tmux").args(["-L", &env.socket, "show-options", "-g", "set-clipboard"]).output().unwrap();
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
-    assert_eq!(show(), "set-clipboard off");
+    // Only the user's own copies (a drag in tmux) reach the viewer by default.
+    assert_eq!(show(), "set-clipboard external");
     c.call("settings.update", json!({"clipboardPassthrough": true})).await.unwrap();
+    assert_eq!(show(), "set-clipboard on");
+    c.call("settings.update", json!({"clipboardPassthrough": false})).await.unwrap();
     assert_eq!(show(), "set-clipboard external");
 
     // Ten bad hellos slow down further guesses, but never lock out a valid token

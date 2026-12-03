@@ -11,6 +11,9 @@ existed keeps its columns; add one from the board if you want it.
 Moving a card between columns never starts or stops its session. Columns describe
 your work; the card's **status** describes the agent.
 
+Right-click a card to open, start or link it, hand it off to another agent, or delete
+it.
+
 ## Creating a card
 
 Press the new-card button (or its shortcut) and pick an agent. Everything else is
@@ -49,12 +52,14 @@ prompt is not sent when resuming.
 | Needs you | The agent asked a question or wants an approval. |
 | Done | The turn finished and you have not looked yet. |
 | Idle | Finished and seen. |
-| Exited | The session ended. |
+| Exited | The session ended. If the agent exited with an error, the card shows the exit code and the last line it printed; inside the card, the end of its output with **Copy output**. |
 
 ## Inside a card
 
 - **Terminal**: the agent's own interface. Only one terminal is live at a time, to
-  keep memory low.
+  keep memory low. Drag to select text: it goes on the clipboard when you let go.
+  When the program in the terminal takes the mouse itself, hold Option while
+  dragging, then press ⌘C.
 - **Chat**: the conversation as readable messages, for agents whose transcript Muster
   can read.
 - **Changes**: what the agent changed in the card's folder, to review without leaving
@@ -248,7 +253,8 @@ Also shown:
 ## Settings
 
 - Terminal font, weight, size and line height.
-- Whether programs in cards may copy to the Mac clipboard (off by default).
+- Whether programs in cards may copy to the Mac clipboard (off by default). Text you
+  select in a terminal is copied either way.
 - Files: the editor that **Open in editor** uses, and whether the file viewer may show
   any file on the Mac (off by default: only the card's folder and project).
 - Quiet time before a hook-less agent is treated as waiting.

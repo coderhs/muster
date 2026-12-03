@@ -128,6 +128,11 @@ pub fn clipboard_files() -> Vec<String> {
     imp::clipboard_files()
 }
 
+/// Puts text on the clipboard. False when this platform has no native clipboard here.
+pub fn set_clipboard_text(text: &str) -> bool {
+    imp::set_clipboard_text(text)
+}
+
 /// Brings this app in front of the others. Main thread only.
 pub fn activate_app() {
     imp::activate_app();
@@ -279,6 +284,14 @@ mod imp {
             }
         }
         paths
+    }
+
+    pub fn set_clipboard_text(text: &str) -> bool {
+        use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+        use objc2_foundation::NSString;
+        let board = NSPasteboard::generalPasteboard();
+        board.clearContents();
+        board.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString })
     }
 
     pub fn activate_app() {
@@ -532,6 +545,9 @@ mod imp {
     pub fn activate_app() {}
     pub fn clipboard_files() -> Vec<String> {
         Vec::new()
+    }
+    pub fn set_clipboard_text(_: &str) -> bool {
+        false
     }
     pub fn update(_: Vec<Row>, _: bool) {}
 }

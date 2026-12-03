@@ -17,6 +17,7 @@ export function tauriPlatform(): Platform {
     },
     openUrl: (url) => invoke<void>("open_url", { url }),
     clipboardFiles: () => invoke<string[]>("clipboard_files"),
+    writeClipboard: (text) => invoke<boolean>("write_clipboard", { text }),
     appInfo: () => invoke<AppInfo>("app_info"),
     startDaemon: () => invoke<string>("start_daemon"),
     getNotify: () => invoke<boolean>("get_notify"),

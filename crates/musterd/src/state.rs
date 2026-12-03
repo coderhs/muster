@@ -10,7 +10,8 @@ use muster_core::attach::Hub;
 use muster_core::store::Store;
 use muster_core::tmux::{SessionBackend, SessionWatch, TmuxBackend, WatchEvent};
 use muster_proto::{
-    Card, CardChanged, CardStatus, Event, SessionExit, SessionSize, Settings, SettingsResult, SetupInfo, SetupState,
+    Card, CardChanged, CardStatus, Event, FailedExit, SessionExit, SessionSize, Settings, SettingsResult, SetupInfo,
+    SetupState,
 };
 use tokio::sync::{mpsc, Notify};
 use tokio_tungstenite::tungstenite::Message;
@@ -434,6 +435,13 @@ impl State {
                     // server died or the machine rebooted. The card can be restored.
                     let _ = store.set_card_token_hash(&card.id, None);
                     let code = self.backend.take_exit_code(&card.id);
+                    let output = self.backend.take_exit_output(&card.id);
+                    // 130 is Ctrl+C, which is how many agents are quit.
+                    if let Some(c) = code.filter(|&c| c != 0 && c != 130) {
+                        let exit =
+                            FailedExit { code: c, output: output.unwrap_or_default(), at: muster_core::util::now_ms() };
+                        let _ = store.set_failed_exit(&card.id, Some(&exit));
+                    }
                     let killed = self.killed.lock().unwrap().remove(&card.id);
                     if code.is_none() && !killed {
                         let _ = store.set_restorable(&card.id, true);

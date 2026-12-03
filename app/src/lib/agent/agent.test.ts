@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatMessage } from "../protocol/types";
-import { composeInput, contextPercent, level, mergeChat, reasonLabel, resetLabel, tokens } from "./agent";
+import { composeInput, contextPercent, failedExitLine, level, mergeChat, reasonLabel, resetLabel, tokens } from "./agent";
 
 const msg = (id: string, text = id): ChatMessage => ({ id, role: "assistant", parts: [{ type: "text", text }] });
 
@@ -39,5 +39,15 @@ describe("agent helpers", () => {
     expect(composeInput("hello  \n")).toBe("hello");
     expect(composeInput("a\nb")).toBe("\x1b[200~a\nb\x1b[201~");
     expect(composeInput("   ")).toBe("");
+  });
+});
+
+describe("failedExitLine", () => {
+  it("gives the exit code and the last line printed", () => {
+    expect(failedExitLine({ code: 1, output: "starting\n  error: tool is out of date  \n\n" })).toBe(
+      "Exited with code 1: error: tool is out of date",
+    );
+    expect(failedExitLine({ code: 2, output: "" })).toBe("Exited with code 2");
+    expect(failedExitLine({ code: 3, output: "x".repeat(200) }, 20)).toBe(`Exited with code 3: ${"x".repeat(19)}…`);
   });
 });

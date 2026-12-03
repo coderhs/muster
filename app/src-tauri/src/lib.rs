@@ -40,6 +40,14 @@ fn clipboard_files() -> Vec<String> {
     island::clipboard_files()
 }
 
+/// Puts text on the clipboard without the user gesture WebKit asks of the page: text
+/// the user copied in a card's terminal arrives from tmux a moment after the drag.
+/// False when the host cannot, and the page tries itself.
+#[tauri::command]
+fn write_clipboard(text: String) -> bool {
+    island::set_clipboard_text(&text)
+}
+
 /// What this copy of the app is: its version and the git commit it was built from.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -315,6 +323,7 @@ pub fn run() {
             daemon_info,
             open_url,
             clipboard_files,
+            write_clipboard,
             app_info,
             start_daemon,
             take_pending_open,

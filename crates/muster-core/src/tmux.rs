@@ -83,6 +83,10 @@ pub trait SessionBackend: Send + Sync + 'static {
     fn client_command(&self, card_id: &str) -> Command;
     /// The exit code recorded for an ended session, consumed on read.
     fn take_exit_code(&self, card_id: &str) -> Option<i32>;
+    /// The last lines an ended session showed, as plain text, consumed on read.
+    fn take_exit_output(&self, _card_id: &str) -> Option<String> {
+        None
+    }
     fn watch(&self) -> impl Future<Output = Result<Self::Watch>> + Send;
     /// Stops whatever `watch` started (called when no sessions remain).
     fn unwatch(&self) -> impl Future<Output = ()> + Send;
@@ -157,6 +161,42 @@ fn has_utf8_locale() -> bool {
     )
 }
 
+/// How many lines of a dead pane the pane-died hook keeps.
+const EXIT_OUTPUT_LINES: u32 = 200;
+
+/// The end of a dead pane's text as the user should see it: no trailing spaces, no
+/// blank lines at either end, at most 40 lines and 4 KiB.
+pub fn exit_output(text: &str) -> String {
+    const MAX_LINES: usize = 40;
+    const MAX_BYTES: usize = 4096;
+    let mut lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    // `remain-on-exit` adds its own notice below the program's output.
+    if let Some(i) = lines.iter().rposition(|l| !l.is_empty()) {
+        if lines[i].starts_with("Pane is dead (") {
+            lines.truncate(i);
+        }
+    }
+    let end = lines.iter().rposition(|l| !l.is_empty()).map_or(0, |i| i + 1);
+    let mut start = end.saturating_sub(MAX_LINES);
+    while start < end && lines[start].is_empty() {
+        start += 1;
+    }
+    let mut out = lines[start..end].join("\n");
+    while out.len() > MAX_BYTES {
+        match out.find('\n') {
+            Some(i) => out.drain(..=i),
+            None => {
+                let mut cut = out.len() - MAX_BYTES;
+                while !out.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                out.drain(..cut)
+            }
+        };
+    }
+    out
+}
+
 fn config_text(tmux: &Path, exit_dir: &Path) -> String {
     let exit_dir = exit_dir.display();
     let tmux = tmux.display();
@@ -174,7 +214,7 @@ set -as terminal-overrides ",xterm-256color:Tc"
 set -g mouse on
 set -g escape-time 10
 set -g focus-events on
-set -g set-clipboard off
+set -g set-clipboard external
 set -g prefix None
 set -g prefix2 None
 set -g exit-empty on
@@ -192,7 +232,7 @@ bind -T copy-mode-vi WheelUpPane select-pane \; send-keys -X -N 1 scroll-up
 bind -T copy-mode-vi WheelDownPane select-pane \; send-keys -X -N 1 scroll-down
 set-hook -g alert-silence "run-shell -b \"'{tmux}' -S '#{{socket_path}}' set-buffer -b '{silence}#{{session_name}}' 1 >/dev/null 2>&1; '{tmux}' -S '#{{socket_path}}' delete-buffer -b '{silence}#{{session_name}}' >/dev/null 2>&1; true\""
 set-hook -g alert-activity "run-shell -b \"'{tmux}' -S '#{{socket_path}}' set-buffer -b '{activity}#{{session_name}}' 1 >/dev/null 2>&1; '{tmux}' -S '#{{socket_path}}' delete-buffer -b '{activity}#{{session_name}}' >/dev/null 2>&1; true\""
-set-hook -g pane-died "run-shell -b \"echo '#{{pane_dead_status}}:#{{pane_dead_signal}}' > '{exit_dir}/#{{session_name}}' 2>/dev/null; '{tmux}' -S '#{{socket_path}}' kill-session -t '=#{{session_name}}' >/dev/null 2>&1; true\""
+set-hook -g pane-died "run-shell -b \"'{tmux}' -S '#{{socket_path}}' capture-pane -p -J -S -{EXIT_OUTPUT_LINES} -t '#{{pane_id}}' > '{exit_dir}/#{{session_name}}.out' 2>/dev/null; echo '#{{pane_dead_status}}:#{{pane_dead_signal}}' > '{exit_dir}/#{{session_name}}' 2>/dev/null; '{tmux}' -S '#{{socket_path}}' kill-session -t '=#{{session_name}}' >/dev/null 2>&1; true\""
 "#
     )
 }
@@ -234,9 +274,11 @@ impl TmuxBackend {
         self.tmux.is_file()
     }
 
-    /// Lets programs in cards set the viewer's clipboard (OSC 52) or not.
+    /// Lets programs in cards set the viewer's clipboard (OSC 52) or not. Either way,
+    /// text the user copies in tmux (a mouse drag) reaches the viewer's clipboard:
+    /// `external` passes only tmux's own copies, `on` programs' too.
     pub async fn set_clipboard(&self, on: bool) {
-        let _ = self.run(["set-option", "-g", "set-clipboard", if on { "external" } else { "off" }]).await;
+        let _ = self.run(["set-option", "-g", "set-clipboard", if on { "on" } else { "external" }]).await;
     }
 
     pub fn socket(&self) -> &str {
@@ -451,6 +493,7 @@ impl SessionBackend for TmuxBackend {
         }
         let name = session_name(&spec.card_id);
         let _ = std::fs::remove_file(self.exit_dir.join(&name));
+        let _ = std::fs::remove_file(self.exit_dir.join(format!("{name}.out")));
         let mut args: Vec<String> = vec![
             "new-session".into(),
             "-d".into(),
@@ -570,6 +613,13 @@ impl SessionBackend for TmuxBackend {
         let text = std::fs::read_to_string(&path).ok()?;
         let _ = std::fs::remove_file(&path);
         text.trim().split(':').next().and_then(|s| s.parse().ok())
+    }
+
+    fn take_exit_output(&self, card_id: &str) -> Option<String> {
+        let path = self.exit_dir.join(format!("{}.out", session_name(card_id)));
+        let text = std::fs::read_to_string(&path).ok()?;
+        let _ = std::fs::remove_file(&path);
+        Some(exit_output(&text))
     }
 
     async fn watch(&self) -> Result<ControlWatch> {
@@ -711,5 +761,66 @@ mod server_tests {
         }
         b.kill_server().await;
         let _ = std::fs::remove_dir_all(&home);
+    }
+    /// A program that fails leaves its exit status and the end of what it printed.
+    #[tokio::test]
+    async fn a_failed_session_keeps_its_last_lines() {
+        let home = std::env::temp_dir().join(format!("muster-tmux-exit-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let b = TmuxBackend::new(&home, &format!("muster-exit-{}", std::process::id())).unwrap();
+        if !b.available() {
+            return;
+        }
+        let mut s = spec(&home, "fails");
+        s.argv =
+            Some(vec!["sh".into(), "-c".into(), "echo starting; echo 'tool is out of date, update it'; exit 3".into()]);
+        b.create(&s).await.unwrap();
+        let mut code = None;
+        for _ in 0..100 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            if !b.exists("fails").await {
+                code = b.take_exit_code("fails");
+                if code.is_some() {
+                    break;
+                }
+            }
+        }
+        assert_eq!(code, Some(3));
+        let out = b.take_exit_output("fails").unwrap();
+        // The login shell's own startup output, if any, comes first.
+        assert!(out.ends_with("starting\ntool is out of date, update it"), "{out:?}");
+        assert_eq!(b.take_exit_output("fails"), None, "consumed on read");
+        b.kill_server().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+#[cfg(test)]
+mod exit_output_tests {
+    use super::exit_output;
+
+    #[test]
+    fn trims_blank_lines_and_trailing_spaces() {
+        assert_eq!(exit_output("\n\n  error: bad   \nhint: retry\n\n\n"), "  error: bad\nhint: retry");
+        assert_eq!(exit_output("\n \n"), "");
+        assert_eq!(exit_output("oops\n\n\nPane is dead (status 1, Mon Jan  5 10:00:00 2026)\n"), "oops");
+    }
+
+    #[test]
+    fn keeps_the_last_forty_lines() {
+        let text: String = (1..=100).map(|i| format!("line {i}\n")).collect();
+        let out = exit_output(&text);
+        assert_eq!(out.lines().count(), 40);
+        assert!(out.starts_with("line 61\n") && out.ends_with("line 100"));
+    }
+
+    #[test]
+    fn keeps_at_most_four_kib_from_a_line_start() {
+        let text = format!("{}\n{}\nlast", "a".repeat(3000), "b".repeat(3000));
+        let out = exit_output(&text);
+        assert!(out.len() <= 4096);
+        assert!(out.starts_with('b') && out.ends_with("last"));
+        let long = "é".repeat(5000);
+        assert!(exit_output(&long).len() <= 4096);
     }
 }
