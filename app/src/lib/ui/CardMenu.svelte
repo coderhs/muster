@@ -47,5 +47,7 @@
         <button class="mi" onclick={() => act(() => app.handoff(card.id, a.id))}><AgentMark agent={a} size={14} />{a.label}</button>
       {/each}
     {/if}
+    <div class="sep"></div>
+    <button class="mi danger" onclick={() => act(() => (app.deletingCard = card.id))}><Icon name="trash" size={14} />Delete…</button>
   </Popover>
 {/if}

@@ -103,6 +103,8 @@ export class AppState {
   /** The file shown in the file viewer over the card, if any. */
   fileView = $state<{ cardId: string; path: string; line?: number; endLine?: number; col?: number } | null>(null);
   cardMenu = $state<{ cardId: Id; anchor: HTMLElement } | null>(null);
+  /** The card whose deletion waits for confirmation (from the card menu). */
+  deletingCard = $state<Id | null>(null);
   /** A card picker for linking, opened from a card. */
   linking = $state<{ cardId: Id; anchor: HTMLElement } | null>(null);
   view = $state<View>(VIEWS.find((v) => v === recall(VIEW_KEY)) ?? "board");

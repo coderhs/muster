@@ -12,6 +12,7 @@
   import SettingsDialog from "./lib/ui/SettingsDialog.svelte";
   import ShortcutSheet from "./lib/ui/ShortcutSheet.svelte";
   import CardMenu from "./lib/ui/CardMenu.svelte";
+  import DeleteCardDialog from "./lib/ui/DeleteCardDialog.svelte";
   import LinkPicker from "./lib/ui/LinkPicker.svelte";
   import CardModal from "./lib/ui/CardModal.svelte";
   import NewCardDialog from "./lib/ui/NewCardDialog.svelte";
@@ -245,6 +246,10 @@
 
 {#if app.cardMenu}
   <CardMenu />
+{/if}
+
+{#if app.deletingCard}
+  <DeleteCardDialog />
 {/if}
 
 {#if app.linking}
