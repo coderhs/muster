@@ -2,8 +2,6 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
-Until the app's version string is wired up, Muster reports 0.1.0 in every build. The release tag is the real version.
-
 ## Unreleased
 
 ### New
@@ -12,6 +10,7 @@ Until the app's version string is wired up, Muster reports 0.1.0 in every build.
 
 ### Fixes
 
+- `muster doctor`, the daemon and Settings > About reported 0.1.0 in every build. They now report the release's version.
 - When an agent exited with an error, for example because its CLI needed an update, the card only said the session ended, and what the agent printed was lost unless the card was open at the time. The card now shows the exit code and the last line printed. Open it to see the end of the output, with **Copy output**. Starting the card again clears it.
 - Text selected in a card's terminal could not be copied: a drag selected it in tmux, which kept it to itself. Letting go of a drag now puts the text on the clipboard. Programs in cards still cannot set the clipboard unless you allow it in Settings. Before, that setting did not work either. ⌘C also copies an Option-drag selection.
 

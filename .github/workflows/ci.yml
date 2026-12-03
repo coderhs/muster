@@ -15,6 +15,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+      # Cargo.toml, tauri.conf.json and package.json must carry the same version.
+      - run: scripts/check-version.sh
       - uses: jdx/mise-action@v5
       - run: brew install tmux
       - uses: Swatinem/rust-cache@v2

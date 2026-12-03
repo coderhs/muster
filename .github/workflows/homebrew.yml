@@ -24,6 +24,13 @@ jobs:
           repository: coderhs/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           path: tap
+      - name: Check the version matches the tag
+        env:
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          git fetch --depth 1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          git checkout -q "$TAG"
+          scripts/check-version.sh "$TAG"
       - name: Write the cask
         env:
           GH_TOKEN: ${{ github.token }}

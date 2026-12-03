@@ -18,6 +18,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+      # Built from a tag, the version files must match it, or the app reports the wrong version.
+      - run: scripts/check-version.sh ${{ github.ref_type == 'tag' && github.ref_name || '' }}
       - uses: jdx/mise-action@v5
       - run: mise exec -- npm ci
         working-directory: app
