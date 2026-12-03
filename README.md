@@ -13,6 +13,12 @@ opened from a phone or tablet over your own Tailscale network.
 
 The screenshots show a made-up demo project.
 
+[![Watch the walkthrough: Muster's features in five minutes](https://img.youtube.com/vi/Vz8sURBxAOc/maxresdefault.jpg)](https://www.youtube.com/watch?v=Vz8sURBxAOc)
+
+**[Watch the walkthrough](https://www.youtube.com/watch?v=Vz8sURBxAOc)** (5 minutes): the board, answering
+agents, reviewing changes, the tracker, sleeping sessions, agents working together and
+phone access.
+
 ## Install
 
 Muster is in early pre-release.
