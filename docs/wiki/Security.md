@@ -13,6 +13,13 @@ web pages and the agents themselves from doing more than they should.
 - Wrong tokens are answered slowly, to make guessing pointless. A correct token is
   never delayed.
 
+## Version check
+
+Once a day the desktop app asks GitHub's API (`api.github.com`) for Muster's latest
+release, to say when a newer one is out. The request carries nothing about you or your
+boards, only what any web request does (such as your IP address). Turn it off in
+Settings → About → Check for new versions.
+
 ## Remote access
 
 Off by default. When you turn it on in Settings, Muster asks Tailscale to serve a second,

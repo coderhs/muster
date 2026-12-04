@@ -20,6 +20,8 @@
   import FileViewer from "./lib/ui/FileViewer.svelte";
   import Icon from "./lib/ui/Icon.svelte";
   import { isTauri } from "./lib/connection";
+  import { updates } from "./lib/state/update.svelte";
+  import { onMount } from "svelte";
 
   const inTauri = isTauri();
 
@@ -28,6 +30,11 @@
   provideApp(app);
 
   const conn = $derived(app.conn);
+
+  // Only the desktop app looks for a newer release: it is the one that gets upgraded.
+  onMount(() => {
+    app.platform.appInfo?.().then((i) => updates.start(i.version)).catch(() => {});
+  });
   const counts = $derived.by(() => {
     let running = 0;
     let needs = 0;

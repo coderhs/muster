@@ -6,6 +6,7 @@
   import { errText } from "../protocol/client";
   import Icon from "./Icon.svelte";
   import Popover from "./Popover.svelte";
+  import UpdateNotice from "./UpdateNotice.svelte";
   import Swatches from "./Swatches.svelte";
   import Dialog from "./Dialog.svelte";
   import { colorOr } from "./colors";
@@ -118,6 +119,7 @@
       <li><button class="icon-btn" title="Add project" onclick={add}><Icon name="plus" /></button></li>
     </ul>
     <div class="bottom">
+      <UpdateNotice />
       <button class="icon-btn" title={keyText("Settings (⌘,)")} onclick={() => (app.settingsOpen = true)}><Icon name="gear" /></button>
     </div>
   </nav>
@@ -207,6 +209,7 @@
     <button class="first" onclick={add}><Icon name="folder" />Add a project folder</button>
   {/if}
   <div class="bottom">
+    <UpdateNotice />
     <button class="icon-btn" title={keyText("Settings (⌘,)")} onclick={() => (app.settingsOpen = true)}><Icon name="gear" /></button>
   </div>
 </nav>
@@ -324,6 +327,7 @@
   }
   .rail .bottom {
     padding: 6px 0 10px;
+    align-items: center;
   }
   .titlebar {
     height: var(--titlebar);
@@ -417,6 +421,9 @@
   .bottom {
     padding: 6px 10px 10px;
     display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
   }
   .first {
     margin: 8px;

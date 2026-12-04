@@ -9,6 +9,9 @@
   import type { AppInfo, EditorChoice, EditorPref } from "../connection";
   import { commitWhen, sameBuild } from "./about";
   import { idleChoices } from "./idle";
+  import { REPO_URL, updates } from "../state/update.svelte";
+  import { agoLabel } from "./time";
+  import { tick } from "svelte";
 
   const app = useApp();
   const s = $derived(app.settings);
@@ -36,7 +39,18 @@
     app.platform.appInfo?.().then((v) => (info = v)).catch(() => {});
     app.platform.listEditors?.().then((v) => (editors = v)).catch(() => {});
     app.platform.getEditor?.().then((v) => (editor = v)).catch(() => {});
+    // Opened from the toolbar's "available" chip: show the About section.
+    if (updates.reveal) {
+      updates.reveal = false;
+      void tick().then(() => aboutEl?.scrollIntoView({ block: "start" }));
+    }
   });
+
+  let aboutEl = $state<HTMLElement>();
+
+  function openLink(url: string) {
+    void app.platform.openUrl(url).catch((e) => app.toast(`Could not open the link: ${e}`));
+  }
 
   async function setEditor(p: Partial<EditorPref>) {
     if (!editor) return;
@@ -257,7 +271,7 @@
       </div>
     </section>
 
-    <section>
+    <section bind:this={aboutEl}>
       <div class="label">About</div>
       <div class="grid about">
         {#if info}
@@ -287,6 +301,38 @@
       {:else if info?.commit.endsWith("+") || daemon?.commit?.endsWith("+")}
         <small>A <code>+</code> after the commit means the build included changes that were not committed.</small>
       {/if}
+      {#if updates.current}
+        {@const a = updates.available}
+        {#if a}
+          <div class="update">
+            <span><b>Muster {a.version} is available</b> (you have {updates.current}).</span>
+            <small>Update with <code>brew upgrade --cask muster</code>, or download it from the release page.</small>
+            <div class="update-actions">
+              <button class="btn small" onclick={() => openLink(a.url)}>What's new</button>
+              {#if updates.skipped !== a.version}
+                <button class="btn small ghost" title="Hide the toolbar note until the next version" onclick={() => updates.skip()}>Skip this version</button>
+              {/if}
+            </div>
+          </div>
+        {/if}
+        <label class="opt">
+          <input type="checkbox" checked={updates.enabled} onchange={(e) => updates.setEnabled((e.currentTarget as HTMLInputElement).checked)} />
+          <span>
+            <b>Check for new versions</b>
+            <small>
+              Once a day, asks GitHub for the latest release; nothing else is sent.
+              {#if updates.enabled && !a}
+                {#if updates.checking}Checking…{:else if updates.latest}Up to date, checked {agoLabel(updates.latest.checkedAt, Date.now())}.{:else if updates.failed}Could not reach GitHub.{/if}
+                {#if !updates.checking}<button class="linkish" onclick={(e) => (e.preventDefault(), updates.check(true))}>Check now</button>{/if}
+              {/if}
+            </small>
+          </span>
+        </label>
+      {/if}
+      <div class="grid about">
+        <span>Source</span>
+        <span><a href={REPO_URL} target="_blank" rel="noreferrer" onclick={(e) => (e.preventDefault(), openLink(REPO_URL))}>github.com/coderhs/muster</a></span>
+      </div>
     </section>
 
     <footer><button class="btn primary" onclick={() => (app.settingsOpen = false)}>Done</button></footer>
@@ -365,6 +411,33 @@
     min-width: 44px;
     text-align: center;
     font-variant-numeric: tabular-nums;
+  }
+  .update {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+  .update b {
+    font-weight: 600;
+  }
+  .update-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .linkish {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: var(--accent);
+    cursor: pointer;
+  }
+  a {
+    color: var(--accent);
   }
   footer {
     display: flex;

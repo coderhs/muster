@@ -35,7 +35,10 @@ brew install --cask coderhs/tap/muster
 
 This installs tmux too, allows the unsigned app and puts the `muster` command on your
 PATH. `brew upgrade --cask muster` updates it: Homebrew quits Muster and stops its
-daemon, and running sessions survive. Open Muster again afterwards.
+daemon, and running sessions survive. Open Muster again afterwards. Muster does not
+update itself; once a day it looks whether a newer release is out and, if so, shows a
+small mark above the Settings gear that shows how to upgrade (Settings → About turns
+the check off).
 
 Or by hand:
 
