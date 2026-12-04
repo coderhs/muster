@@ -4,7 +4,12 @@ Notable changes in each Muster release. Releases are on the [releases page](http
 
 ## v0.1.8 (2026-12-04)
 
-A maintenance release: the same as 0.1.7 apart from the version number.
+### New
+
+- **Full-screen cards.** The new button next to Close in a card's title bar, or ⇧⌘↵, makes the card fill the whole window instead of floating over the board; with Muster in full screen, the card fills the screen. Press it again to go back. Muster remembers the choice for the next card.
+- **New-version note.** Once a day the app asks GitHub for the latest release. When a newer one is out, a small mark appears above the Settings gear; clicking it shows how to upgrade, with Homebrew or by download, and lets you skip that version. No popups. Turn the check off in Settings → About.
+- **GitHub link in Settings**, at the end of About.
+- **`muster version`** (also `--version`) prints the CLI's version and the commit it was built from. Running `muster` with no command shows it above the usage, and `muster doctor` now includes the commit.
 
 ## v0.1.7 (2026-12-03)
 
