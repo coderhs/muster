@@ -46,6 +46,7 @@ const PROJECT_KEY = "muster.project";
 const VIEW_KEY = "muster.view";
 const SIDEBAR_KEY = "muster.sidebar.collapsed";
 const CARD_SIDE_KEY = "muster.modal.side.collapsed";
+const CARD_FULL_KEY = "muster.modal.full";
 
 function remember(key: string, v: string | null) {
   try {
@@ -112,6 +113,8 @@ export class AppState {
   sidebarCollapsed = $state(recall(SIDEBAR_KEY) === "1");
   /** The details column of an open card is hidden, leaving the terminal the full width. */
   cardSideCollapsed = $state(recall(CARD_SIDE_KEY) === "1");
+  /** An open card fills the whole window instead of floating over the board. */
+  cardFull = $state(recall(CARD_FULL_KEY) === "1");
   toasts = $state<Toast[]>([]);
   /** Bumped after each successful (re)connect so views can re-sync. */
   epoch = $state(0);
@@ -263,6 +266,11 @@ export class AppState {
   toggleCardSide() {
     this.cardSideCollapsed = !this.cardSideCollapsed;
     remember(CARD_SIDE_KEY, this.cardSideCollapsed ? "1" : null);
+  }
+
+  toggleCardFull() {
+    this.cardFull = !this.cardFull;
+    remember(CARD_FULL_KEY, this.cardFull ? "1" : null);
   }
 
   setView(v: View) {

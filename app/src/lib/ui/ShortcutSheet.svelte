@@ -42,6 +42,7 @@
         ["⌃⇥", "Terminal / Chat"],
         ["⌃`", "Focus terminal / side panel"],
         ["⌘I", "Hide / show the details column"],
+        ["⇧⌘↵", "Full screen card / back over the board"],
         // Elsewhere the terminal gets Ctrl chords, so copy and paste add Shift.
         ...((isMac()
           ? [

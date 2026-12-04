@@ -72,6 +72,11 @@ prompt is not sent when resuming.
   every comment says who wrote it.
 - The details column can be hidden with its button in the card's title bar or ⌘I,
   which gives the terminal the full width.
+- **Full screen**: the button next to Close in the card's title bar, or ⇧⌘↵, makes
+  the card fill the whole Muster window, hiding the board and the sidebar; put Muster
+  itself in full screen too and the card fills the screen. The same button (now
+  showing inward arrows) or ⇧⌘↵ puts the card back over the board. Esc and ⌘W still
+  close the card, and Muster remembers full screen for the next card you open.
 - **Rename with AI**, next to the title and in the card's right-click menu, asks
   Claude Code to name the session from the conversation so far (it types `/rename`
   into the session) and uses that name as the card's title. It is available on Claude

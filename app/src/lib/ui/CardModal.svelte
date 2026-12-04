@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { appMod, computer, keyText } from "../os";
+  import { appMod, computer, isMac, keyText } from "../os";
+  import { isTauri } from "../connection";
   import { isSleeping } from "./idle";
   import Select from "./Select.svelte";
   import DatePicker from "./DatePicker.svelte";
@@ -25,6 +26,21 @@
 
   let { cardId }: { cardId: Id } = $props();
   const app = useApp();
+
+  // A full-screen card reaches the window's top-left corner, where a Mac draws the
+  // window's traffic lights over the page; its title bar makes room for them. A window
+  // in macOS full screen has no traffic lights, and is as big as the screen.
+  const lightsOver = isTauri() && isMac();
+  let screenFull = $state(false);
+  function measureScreen() {
+    screenFull = window.innerWidth >= screen.width && window.innerHeight >= screen.height;
+  }
+  onMount(() => {
+    if (!lightsOver) return;
+    measureScreen();
+    window.addEventListener("resize", measureScreen);
+    return () => window.removeEventListener("resize", measureScreen);
+  });
 
   const card = $derived(app.card(cardId));
   const agent = $derived(card ? app.agent(card.agentId) : null);
@@ -299,6 +315,10 @@
       e.preventDefault();
       const i = tabs.indexOf(tab);
       setTab(tabs[(i + (e.shiftKey ? tabs.length - 1 : 1)) % tabs.length]);
+    } else if (e.key === "Enter" && appMod(e) && e.shiftKey && !e.altKey) {
+      // Shift+Cmd+Enter makes the card fill the window, or float over the board again.
+      e.preventDefault();
+      app.toggleCardFull();
     } else if (e.key === "i" && appMod(e) && !e.shiftKey && !e.altKey) {
       // Cmd+I hides or shows the details column.
       e.preventDefault();
@@ -331,12 +351,13 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="scrim"
+    class:full={app.cardFull}
     onpointerdown={(e) => {
       if (e.target === e.currentTarget) close();
     }}
   >
     <div class="modal" role="dialog" aria-modal="true" aria-label={card.title}>
-      <header class="bar">
+      <header class="bar" class:lights={app.cardFull && lightsOver && !screenFull} data-tauri-drag-region={app.cardFull ? true : undefined}>
         <AgentMark {agent} size={22} />
         <input
           class="title"
@@ -380,6 +401,12 @@
           title={keyText(app.cardSideCollapsed ? "Show details (⌘I)" : "Hide details (⌘I)")}
           aria-pressed={!app.cardSideCollapsed}
           onclick={() => app.toggleCardSide()}><Icon name="sidebarRight" stroke={app.cardSideCollapsed ? 2.4 : 1.5} /></button
+        >
+        <button
+          class="icon-btn full-btn"
+          title={keyText(app.cardFull ? "Exit full screen (⇧⌘↵)" : "Full screen (⇧⌘↵)")}
+          aria-pressed={app.cardFull}
+          onclick={() => app.toggleCardFull()}><Icon name={app.cardFull ? "shrink" : "expand"} /></button
         >
         <button class="icon-btn" title={keyText("Close (Esc, ⌘W)")} onclick={close}><Icon name="close" /></button>
       </header>
@@ -679,6 +706,21 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+  /* Full screen: the card covers the whole window, board and sidebar included. */
+  .scrim.full {
+    padding: 0;
+    background: var(--bg-elev);
+    animation: none;
+  }
+  .scrim.full .modal {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .bar.lights {
+    padding-left: 80px;
   }
   .bar {
     display: flex;
@@ -1092,6 +1134,10 @@
   @media (max-width: 720px) {
     .scrim {
       padding: 0;
+    }
+    /* A narrow window shows every card full screen already. */
+    .full-btn {
+      display: none;
     }
     .modal {
       border-radius: 0;
