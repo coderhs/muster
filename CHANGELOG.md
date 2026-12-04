@@ -2,6 +2,10 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## v0.1.8 (2026-12-04)
+
+A maintenance release: the same as 0.1.7 apart from the version number.
+
 ## v0.1.7 (2026-12-03)
 
 ### New
