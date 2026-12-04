@@ -88,4 +88,4 @@ Settings → About shows the git commit the app was built from, and the same for
 daemon. The two are separate programs: after an update the daemon keeps
 running the old build until it is restarted, and About says so when the commits differ.
 To restart it, quit Muster, run `pkill -x musterd`, and open Muster again; sessions keep
-running. `musterd --version` prints the daemon's commit too.
+running. `musterd --version` prints the daemon's commit too, and `muster version` the CLI's.

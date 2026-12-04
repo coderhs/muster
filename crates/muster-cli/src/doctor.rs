@@ -90,7 +90,7 @@ pub async fn run() -> i32 {
             let _ = writeln!(out, "{name} {arch}");
         }
     }
-    let _ = writeln!(out, "muster CLI {}", env!("CARGO_PKG_VERSION"));
+    let _ = writeln!(out, "muster CLI {} ({})", env!("CARGO_PKG_VERSION"), env!("MUSTER_BUILD_COMMIT"));
     let exe = std::env::current_exe().ok();
     let _ = writeln!(out, "CLI path: {}", exe.as_deref().map(|p| p.display().to_string()).unwrap_or_default());
     let app = app_bundle(exe.as_deref());

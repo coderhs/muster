@@ -10,6 +10,7 @@ use serde_json::Value;
 
 const USAGE: &str = "usage: muster <command>
 
+  version                             this CLI's version and build (also --version)
   status                              daemon and session summary
   doctor                              report for debugging a problem (share it with us)
   project add <path> [--name N] [--color C]
@@ -46,11 +47,27 @@ Cards may be given by id or unique id prefix; columns by id or title.
 Uses $MUSTER_HOME (default ~/Library/Application Support/Muster, or
 ~/.local/share/muster on Linux).";
 
+/// "muster 0.1.7 (abc123def)", as `musterd --version` prints for the daemon.
+fn version() -> String {
+    format!("muster {} ({})", env!("CARGO_PKG_VERSION"), env!("MUSTER_BUILD_COMMIT"))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
-        println!("{USAGE}");
+    if args.is_empty() {
+        println!("{}\n\n{USAGE}", version());
         return;
+    }
+    match args[0].as_str() {
+        "-h" | "--help" | "help" => {
+            println!("{USAGE}");
+            return;
+        }
+        "version" | "--version" | "-V" => {
+            println!("{}", version());
+            return;
+        }
+        _ => {}
     }
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
     let code = rt.block_on(async move {
