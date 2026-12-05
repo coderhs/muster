@@ -5,11 +5,17 @@ opencode, Gemini, Antigravity, Qwen Code, Pi, or a plain shell) as cards on a ka
 is a live terminal session. A tracker shows which sessions are waiting for you, which
 are finished and which are still working.
 
-![The board: each card is an agent session, with its status, model, branch and memory](docs/screenshots/board.png)
+![An agent asks for permission, it is allowed from the board, then a finished card's changes are reviewed](docs/screenshots/demo.gif)
 
 Sessions run inside tmux under a small background daemon, so they keep running when the
 window is closed, when the app is quit and when it is updated. The same sessions can be
 opened from a phone or tablet over your own Tailscale network.
+
+**No account, no telemetry, no cloud.** Everything stays on your computer. Muster makes
+one network request of its own: once a day it asks GitHub whether a newer release is
+out, and Settings → About turns that off. Usage limits are read from what the agents
+already report, not fetched from anywhere. **Summarise** (optional, only when you press
+it) runs your own Claude Code with an excerpt of the conversation and no tools.
 
 The screenshots show a made-up demo project.
 
@@ -212,6 +218,54 @@ turns, and **Hand off** moves a task to a new card, with another agent if you li
 Turn on Settings → Remote access and pair a device with a QR code. The daemon serves the
 same app over `tailscale serve`, so it works away from home and opens nothing to the
 internet. See [Remote access](docs/REMOTE-ACCESS.md).
+
+## Questions
+
+**Why not plain tmux?** Muster does run your sessions in tmux, and `tmux attach` still
+works. What it adds is knowing the state of each agent without looking: which ones are
+waiting for you, which finished, which are still working. You can answer from the board,
+review the diff, and do the same from your phone.
+
+**How does it know an agent is waiting for me?** From the agent itself where it can tell:
+hooks for Claude Code and Cursor, the session log for Codex, the local API for opencode.
+For the others it goes by terminal activity. Claude Code has the deepest support: it is
+the one whose approvals and questions can be answered from the card. The
+[Agents](docs/wiki/Agents.md) page has a table of what works with each agent.
+
+**Does it change my agent's settings?** No. Claude Code is started with a settings file
+made for that launch only, and your `~/.claude` is not touched.
+
+**How much memory does it use?** The background daemon that keeps the sessions alive
+uses about 6 MB. The window, with its WebKit processes, uses about 300 MB with a few
+sessions running. Quit the app and only the daemon stays: the agents keep working. The
+agents themselves use what they always use; Muster shows each one's memory and CPU on its
+card.
+
+**How is it different from Claude Squad, Conductor, Vibe Kanban and the others?** There
+are good tools in this space, and each makes different choices:
+
+- **Claude Squad** and **CCManager** are terminal UIs. Claude Squad uses tmux and
+  worktrees like Muster does; both are lighter and work over SSH, but have no board, diff
+  review or phone access.
+- **Conductor** is a polished Mac app with its own iOS app. It is Mac only and not open
+  source.
+- **Superset** and **Nimbalyst** (formerly Crystal) are open-source desktop apps with
+  worktrees and mobile access. Superset's remote and mobile access are part of a paid
+  plan; Nimbalyst fully supports Claude Code and Codex.
+- **Vibe Kanban** is the closest idea, a kanban board for agents, as a web UI. Its
+  company closed in April 2026 and it is now community maintained.
+- **Claude Code Desktop** runs parallel Claude sessions with worktrees, diff comments and
+  cloud sessions. It is Claude only.
+
+Muster's own choices: every card is the agent's real terminal, sessions live in tmux and
+survive the app quitting, several agents can share one board, and remote access goes
+over your own Tailscale with no account, relay or paid plan.
+
+**Why is the Mac app not signed?** An Apple Developer ID costs $99 a year, which is a lot
+for a side project that may have only one user. If people find Muster useful, I will pay
+for it. Until then, installing with Homebrew takes care of the warning for you.
+
+**Windows?** Not yet. macOS (Apple silicon) and Debian or Ubuntu Linux for now.
 
 ## Build from source
 
