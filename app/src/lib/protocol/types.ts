@@ -146,11 +146,18 @@ export interface Device {
   lastSeenAt?: number | null;
 }
 
+/** How devices reach the remote listener: through `tailscale serve`, straight over the local network, or through the user's own proxy or tunnel. */
+export type RemoteMode = "tailscale" | "lan" | "proxy";
+
 export interface RemoteStatus {
   enabled: boolean;
+  mode: RemoteMode;
+  /** The listener's port: on loopback for tailscale and proxy, on the local network for lan. */
   port: number;
   httpsPort: number;
-  /** The address devices open, once Tailscale serves it. */
+  /** For proxy: the address devices open, as entered. */
+  publicUrl?: string | null;
+  /** The address devices open, once it is known. */
   url?: string | null;
   /** The built web app was found next to the daemon. */
   webUi: boolean;
@@ -385,7 +392,7 @@ export interface Methods {
   "settings.get": [Record<string, never>, { settings: Settings }];
   "settings.update": [Partial<Settings>, { settings: Settings }];
   "remote.status": [Record<string, never>, RemoteStatus];
-  "remote.set": [{ enabled: boolean }, RemoteStatus];
+  "remote.set": [{ enabled: boolean; mode?: RemoteMode; port?: number; httpsPort?: number; publicUrl?: string }, RemoteStatus];
   "remote.pair": [Record<string, never>, { url: string; expiresAt: number }];
   "remote.revoke": [{ id: Id }, RemoteStatus];
   "link.add": [Link, Record<string, never>];

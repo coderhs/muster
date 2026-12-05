@@ -837,13 +837,14 @@ Both the method and the texts are for the user's client: a card's connection is 
 
 ## Round 14: remote access
 
-Phones, tablets and other computers reach the daemon through `tailscale serve`. Code:
-`crates/musterd/src/remote.rs`.
+Phones, tablets and other computers reach the daemon's second listener, served one of
+three ways (`mode`): through `tailscale serve`, straight over the local network, or
+through the user's own reverse proxy or tunnel. Code: `crates/musterd/src/remote.rs`.
 
 | Method | Params | Result |
 |---|---|---|
 | `remote.status` | `{}` | `RemoteStatus` |
-| `remote.set` | `{enabled}` | `RemoteStatus` |
+| `remote.set` | `{enabled, mode?, port?, httpsPort?, publicUrl?}` | `RemoteStatus` |
 | `remote.pair` | `{}` | `{url, expiresAt}` |
 | `remote.revoke` | `{id}` | `RemoteStatus` |
 
@@ -852,22 +853,36 @@ Phones, tablets and other computers reach the daemon through `tailscale serve`. 
 | `remote.changed` | `RemoteStatus`, sent when it is switched, a device pairs or one is revoked |
 
 ```
-RemoteStatus {enabled, port, httpsPort, url?, webUi, error?, devices: Device[],
+RemoteStatus {enabled, mode: "tailscale"|"lan"|"proxy", port, httpsPort, publicUrl?,
+              url?, webUi, error?, devices: Device[],
               tailscale: {found, running, dnsName?, https}}
 Device {id, name, createdAt, lastSeenAt?}
 ```
 
-- **Switching on** starts a second listener on `127.0.0.1:<port>` (default 7318) and runs
-  `tailscale serve --bg --https=<httpsPort> http://127.0.0.1:<port>` (default 8443).
-  Devices open `url`, `https://<tailnet name>:<httpsPort>/`. A Tailscale problem (not
-  installed, logged out, HTTPS certificates off for the tailnet, Serve not enabled) does
-  not fail the call; it is reported in `error`. The setting survives restarts. Switching
-  off stops the listener, closes device connections and runs
-  `tailscale serve --https=<httpsPort> off`.
+- **`remote.set`** saves the switch and, when given, `mode`, `port` (1024 to 65535,
+  default 7318), `httpsPort` (1 to 65535, default 8443) and `publicUrl`; left-out fields keep their values, and everything
+  survives restarts. `proxy` needs `publicUrl`: an `http(s)://host[:port]` origin
+  without a path (`invalid` otherwise). Changing mode, port or address while on
+  restarts the listener and closes device connections. A problem reaching devices
+  (Tailscale not installed or logged out, HTTPS certificates off for the tailnet, Serve
+  not enabled, the port in use, no network) does not fail the call; it is reported in
+  `error`. Switching off stops the listener and closes device connections.
+- **`tailscale`** (the default): the listener is on `127.0.0.1:<port>` and the daemon
+  runs `tailscale serve --bg --https=<httpsPort> http://127.0.0.1:<port>` (default
+  8443); switching off or to another mode runs `tailscale serve --https=<httpsPort> off`.
+  Devices open `https://<tailnet name>:<httpsPort>/`, or `https://<tailnet name>/` for 443.
+- **`lan`**: the listener is on `0.0.0.0:<port>`, plain HTTP, and accepts connections
+  only from loopback, private (10/8, 172.16/12, 192.168/16), link-local and
+  100.64.0.0/10 addresses. `url` is `http://<the address of the default route>:<port>/`.
+  Tailscale is not touched.
+- **`proxy`**: the listener is on `127.0.0.1:<port>`; the user's proxy or tunnel
+  forwards `publicUrl` to it, WebSockets included. `url` is `publicUrl` with a slash.
 - **The remote listener** serves the built front end (`Contents/Resources/web` in the app
   bundle, `MUSTER_WEB_DIR`, or `app/dist` next to a development build) with `GET`,
   `POST /pair`, and the WebSocket at `/ws`. A WebSocket upgrade and `/pair` need the
-  `Origin` to be exactly the tailnet page's origin. `hello` there accepts device tokens
+  `Origin` to be exactly the page's origin: the tailnet name or `publicUrl`; in `lan`,
+  `http://<Host>` where `Host` is an IPv4 address or a `.local` name (other names are
+  refused, against DNS rebinding). `hello` there accepts device tokens
   only, never the master or a card token, and device tokens do not work on the local
   port.
 - **Pairing.** `remote.pair` returns `<url>#pair=<code>`, valid for 10 minutes and for one

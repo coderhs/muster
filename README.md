@@ -216,8 +216,9 @@ turns, and **Hand off** moves a task to a new card, with another agent if you li
 ### Phone and tablet
 
 Turn on Settings → Remote access and pair a device with a QR code. The daemon serves the
-same app over `tailscale serve`, so it works away from home and opens nothing to the
-internet. See [Remote access](docs/REMOTE-ACCESS.md).
+same app over `tailscale serve` (works away from home, opens nothing to the internet),
+on a port on your local network, or behind your own proxy or tunnel. See
+[Remote access](docs/REMOTE-ACCESS.md).
 
 ## Questions
 
@@ -287,7 +288,7 @@ Reference documents: [`docs/PLAN.md`](docs/PLAN.md) (design and phases),
 [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (daemon API),
 [`docs/AGENTS.md`](docs/AGENTS.md) (agent integration details),
 [`docs/REVIEW-daemon.md`](docs/REVIEW-daemon.md) (security review),
-[`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md) (phone and tablet over Tailscale),
+[`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md) (phone and tablet over Tailscale, the local network or your own proxy),
 [`docs/MOBILE-APPS.md`](docs/MOBILE-APPS.md) (native Android and iPhone apps, planned).
 
 ## License

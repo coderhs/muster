@@ -1,16 +1,23 @@
-//! Remote access: phones, tablets and other computers reach the daemon through
-//! `tailscale serve`.
+//! Remote access: phones, tablets and other computers reach the daemon through a second
+//! listener.
 //!
-//! When it is switched on, a second listener runs on a fixed loopback port. Tailscale
-//! terminates HTTPS on the Mac's tailnet name and proxies to it. The listener serves the
-//! built front end, a `/pair` endpoint and the same WebSocket API as the local one. Only
-//! device tokens are accepted there: the master token and card tokens stay on the Mac.
+//! The listener serves the built front end, a `/pair` endpoint and the same WebSocket API
+//! as the local one. Only device tokens are accepted there: the master token and card
+//! tokens stay on the Mac. How devices reach it is the mode:
+//!
+//! - `tailscale`: the listener is on loopback; `tailscale serve` terminates HTTPS on the
+//!   Mac's tailnet name and proxies to it.
+//! - `lan`: the listener takes plain HTTP from the local network (private addresses
+//!   only) on its port.
+//! - `proxy`: the listener is on loopback and the user's own reverse proxy or tunnel
+//!   forwards to it; devices open the address the user entered.
 //!
 //! A device is paired by opening a one-time link (shown as a QR code in Settings). The
 //! page trades the code for its own token, which can be revoked on its own.
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
@@ -19,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use muster_core::util::{err, hex, invalid, now_ms, random_bytes, sha256};
 use muster_core::Result;
-use muster_proto::{ErrorCode, Event, RemotePairResult, RemoteStatus, TailscaleInfo};
+use muster_proto::{ErrorCode, Event, RemoteMode, RemotePairResult, RemoteSetParams, RemoteStatus, TailscaleInfo};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -46,15 +53,20 @@ const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsa
 #[serde(rename_all = "camelCase")]
 struct Config {
     enabled: bool,
+    #[serde(default)]
+    mode: RemoteMode,
     port: u16,
     https_port: u16,
+    /// For `proxy`: the origin devices open, normalised by `normalize_origin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public_url: Option<String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
         // Tests run on a free port.
         let port = std::env::var("MUSTER_REMOTE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
-        Config { enabled: false, port, https_port: DEFAULT_HTTPS_PORT }
+        Config { enabled: false, mode: RemoteMode::default(), port, https_port: DEFAULT_HTTPS_PORT, public_url: None }
     }
 }
 
@@ -73,22 +85,41 @@ pub struct Remote {
 }
 
 impl Remote {
-    /// The origin a device's page has: `https://<tailnet name>[:port]`.
+    /// The origin a device's page has in the current mode: `https://<tailnet name>[:port]`,
+    /// `http://<LAN address>:<port>` or the address entered for a proxy. None until it is
+    /// known (Tailscale without HTTPS certificates, no network, no address entered).
     pub fn origin(&self) -> Option<String> {
-        let dns = self.tailscale.lock().unwrap().dns_name.clone()?;
-        let port = self.config.lock().unwrap().https_port;
-        Some(if port == 443 { format!("https://{dns}") } else { format!("https://{dns}:{port}") })
+        let cfg = self.config.lock().unwrap().clone();
+        match cfg.mode {
+            RemoteMode::Tailscale => {
+                let ts = self.tailscale.lock().unwrap().clone();
+                let dns = ts.dns_name.filter(|_| ts.https)?;
+                let port = cfg.https_port;
+                Some(if port == 443 { format!("https://{dns}") } else { format!("https://{dns}:{port}") })
+            }
+            RemoteMode::Lan => lan_address().map(|ip| format!("http://{ip}:{}", cfg.port)),
+            RemoteMode::Proxy => cfg.public_url,
+        }
     }
 
-    fn origin_allowed(&self, origin: Option<&str>) -> bool {
+    /// Whether a WebSocket upgrade or `/pair` comes from the page the daemon served.
+    /// Device tokens, not cookies, authenticate, so this is defence in depth against
+    /// other sites; in LAN mode it also refuses DNS-rebound names.
+    fn origin_allowed(&self, origin: Option<&str>, host: Option<&str>) -> bool {
         let Some(origin) = origin else { return false };
-        if self.origin().as_deref() == Some(origin) {
+        // For testing: exact extra origins.
+        let extra = std::env::var("MUSTER_REMOTE_ORIGINS")
+            .map(|v| v.split(',').map(str::trim).any(|o| !o.is_empty() && o == origin))
+            .unwrap_or(false);
+        if extra {
             return true;
         }
-        // For testing without Tailscale: exact extra origins.
-        std::env::var("MUSTER_REMOTE_ORIGINS")
-            .map(|v| v.split(',').map(str::trim).any(|o| !o.is_empty() && o == origin))
-            .unwrap_or(false)
+        if self.config.lock().unwrap().mode == RemoteMode::Lan {
+            // Any of the Mac's addresses or its .local name, as long as the page is
+            // the one this listener served.
+            return host.is_some_and(|h| lan_host_ok(h) && origin.eq_ignore_ascii_case(&format!("http://{h}")));
+        }
+        self.origin().as_deref() == Some(origin)
     }
 
     pub fn register_conn(&self, conn_id: u64, device_id: &str, conn: Conn) {
@@ -114,11 +145,13 @@ pub fn status(st: &State) -> RemoteStatus {
     let r = &st.remote;
     let cfg = r.config.lock().unwrap().clone();
     let tailscale = r.tailscale.lock().unwrap().clone();
-    let url = if cfg.enabled && tailscale.https { r.origin().map(|o| format!("{o}/")) } else { None };
+    let url = if cfg.enabled { r.origin().map(|o| format!("{o}/")) } else { None };
     RemoteStatus {
         enabled: cfg.enabled,
+        mode: cfg.mode,
         port: cfg.port,
         https_port: cfg.https_port,
+        public_url: cfg.public_url,
         url,
         web_ui: web_dir().is_some(),
         tailscale,
@@ -143,80 +176,156 @@ pub async fn init(st: &Arc<State>) {
     if enabled {
         let st = st.clone();
         tokio::spawn(async move {
-            let _ = set_enabled(&st, true).await;
+            let p = RemoteSetParams { enabled: true, mode: None, port: None, https_port: None, public_url: None };
+            let _ = set(&st, p).await;
         });
     }
 }
 
-/// Switches remote access on or off: the listener, `tailscale serve`, open device
-/// connections. A Tailscale problem does not fail the call; it is reported in
-/// `RemoteStatus::error`.
+/// Switches remote access on or off and changes how it is served: the listener,
+/// `tailscale serve`, open device connections. A problem with the network or Tailscale
+/// does not fail the call; it is reported in `RemoteStatus::error`.
 ///
 /// Boxed: the listener it starts leads back to the request handler, which calls this.
-pub fn set_enabled(st: &Arc<State>, on: bool) -> Pin<Box<dyn Future<Output = Result<RemoteStatus>> + Send + '_>> {
-    Box::pin(set_enabled_inner(st, on))
+pub fn set(st: &Arc<State>, p: RemoteSetParams) -> Pin<Box<dyn Future<Output = Result<RemoteStatus>> + Send + '_>> {
+    Box::pin(set_inner(st, p))
 }
 
-async fn set_enabled_inner(st: &Arc<State>, on: bool) -> Result<RemoteStatus> {
+async fn set_inner(st: &Arc<State>, p: RemoteSetParams) -> Result<RemoteStatus> {
     let r = &st.remote;
     let _guard = r.switching.lock().await;
-    let cfg = {
-        let mut c = r.config.lock().unwrap();
-        c.enabled = on;
-        c.clone()
-    };
+    let old = r.config.lock().unwrap().clone();
+    let mut cfg = old.clone();
+    cfg.enabled = p.enabled;
+    if let Some(mode) = p.mode {
+        cfg.mode = mode;
+    }
+    if let Some(port) = p.port {
+        if port < 1024 {
+            return Err(invalid("pick a port from 1024 to 65535"));
+        }
+        cfg.port = port;
+    }
+    if let Some(port) = p.https_port {
+        if port == 0 {
+            return Err(invalid("pick a Tailscale port from 1 to 65535"));
+        }
+        cfg.https_port = port;
+    }
+    if let Some(u) = p.public_url {
+        cfg.public_url = if u.trim().is_empty() {
+            None
+        } else {
+            Some(normalize_origin(&u).ok_or_else(|| {
+                invalid("enter the address devices open, such as https://muster.example.com, without a path")
+            })?)
+        };
+    }
+    if cfg.enabled && cfg.mode == RemoteMode::Proxy && cfg.public_url.is_none() {
+        return Err(invalid("enter the address your proxy or tunnel serves, such as https://muster.example.com"));
+    }
     let saved = serde_json::to_string(&cfg).expect("config serialises");
     st.store.lock().unwrap().meta_set(META_KEY, &saved)?;
+    *r.config.lock().unwrap() = cfg.clone();
     *r.error.lock().unwrap() = None;
-    let ts = tailscale_path();
 
-    if on {
-        if r.listener.lock().unwrap().is_none() {
-            match TcpListener::bind(("127.0.0.1", cfg.port)).await {
-                Ok(l) => {
-                    log!("remote access: listening on 127.0.0.1:{}", cfg.port);
-                    *r.listener.lock().unwrap() = Some(tokio::spawn(serve(st.clone(), l)));
-                }
-                Err(e) => {
-                    *r.error.lock().unwrap() = Some(format!("cannot listen on 127.0.0.1:{}: {e}", cfg.port));
-                }
-            }
-        }
-        let info = tailscale_info(ts.as_deref()).await;
-        *r.tailscale.lock().unwrap() = info.clone();
-        if r.error.lock().unwrap().is_none() {
-            let problem = if web_dir().is_none() {
-                Some("the web app was not found next to the daemon; rebuild Muster".to_string())
-            } else if !info.found {
-                Some("Tailscale is not installed".to_string())
-            } else if !info.running {
-                Some("Tailscale is not connected; open Tailscale and log in".to_string())
-            } else if !info.https {
-                Some(
-                    "HTTPS certificates are off for your tailnet; turn on MagicDNS and HTTPS in the \
-                     Tailscale admin console (DNS page)"
-                        .to_string(),
-                )
-            } else {
-                serve_on(ts.as_deref().unwrap(), cfg.https_port, cfg.port).await.err()
-            };
-            *r.error.lock().unwrap() = problem;
-        }
-    } else {
-        if let Some(h) = r.listener.lock().unwrap().take() {
-            h.abort();
-            log!("remote access: stopped");
-        }
-        r.close_conns(None);
-        r.pair_codes.lock().unwrap().clear();
-        if let Some(ts) = ts.as_deref() {
-            if let Err(e) = serve_off(ts, cfg.https_port).await {
-                log!("remote access: {e}");
-            }
-        }
+    let moved = old.mode != cfg.mode
+        || old.port != cfg.port
+        || old.https_port != cfg.https_port
+        || old.public_url != cfg.public_url;
+    if !cfg.enabled || moved {
+        stop(r, &old).await;
+    }
+    if cfg.enabled {
+        start(st, &cfg).await;
     }
     broadcast(st);
     Ok(status(st))
+}
+
+/// Brings the listener up for `cfg` and checks the way devices reach it.
+async fn start(st: &Arc<State>, cfg: &Config) {
+    let r = &st.remote;
+    if r.listener.lock().unwrap().is_none() {
+        let host = if cfg.mode == RemoteMode::Lan { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
+        match TcpListener::bind((host, cfg.port)).await {
+            Ok(l) => {
+                log!("remote access: listening on {host}:{} ({:?})", cfg.port, cfg.mode);
+                *r.listener.lock().unwrap() = Some(tokio::spawn(serve(st.clone(), l, cfg.mode)));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                *r.error.lock().unwrap() =
+                    Some(format!("port {} is already in use by another program; pick another port", cfg.port));
+            }
+            Err(e) => {
+                *r.error.lock().unwrap() = Some(format!("cannot listen on {host}:{}: {e}", cfg.port));
+            }
+        }
+    }
+    let ts = tailscale_path();
+    let info =
+        if cfg.mode == RemoteMode::Tailscale { tailscale_info(ts.as_deref()).await } else { TailscaleInfo::default() };
+    *r.tailscale.lock().unwrap() = info.clone();
+    if r.error.lock().unwrap().is_some() {
+        return;
+    }
+    let problem = if web_dir().is_none() {
+        Some("the web app was not found next to the daemon; rebuild Muster".to_string())
+    } else {
+        match cfg.mode {
+            RemoteMode::Tailscale if !info.found => Some("Tailscale is not installed".to_string()),
+            RemoteMode::Tailscale if !info.running => {
+                Some("Tailscale is not connected; open Tailscale and log in".to_string())
+            }
+            RemoteMode::Tailscale if !info.https => Some(
+                "HTTPS certificates are off for your tailnet; turn on MagicDNS and HTTPS in the Tailscale admin \
+                 console (DNS page)"
+                    .to_string(),
+            ),
+            RemoteMode::Tailscale => {
+                let ts = ts.as_deref().unwrap();
+                match serve_owner(ts, cfg.https_port, cfg.port).await {
+                    // Never take over a port another program (or another Muster) serves:
+                    // `tailscale serve` would replace its mapping without a word.
+                    ServeOwner::Other(target) => Some(format!(
+                        "port {} on your tailnet already forwards to {target}, perhaps another Muster; pick another \
+                         Tailscale port",
+                        cfg.https_port
+                    )),
+                    _ => serve_on(ts, cfg.https_port, cfg.port).await.err(),
+                }
+            }
+            RemoteMode::Lan if lan_address().is_none() => {
+                Some("this Mac has no local network address; connect to Wi-Fi or Ethernet".to_string())
+            }
+            RemoteMode::Lan | RemoteMode::Proxy => None,
+        }
+    };
+    *r.error.lock().unwrap() = problem;
+}
+
+/// Takes down what `start` set up for `cfg`, closing device connections.
+async fn stop(r: &Remote, cfg: &Config) {
+    if let Some(h) = r.listener.lock().unwrap().take() {
+        h.abort();
+        log!("remote access: stopped");
+    }
+    r.close_conns(None);
+    r.pair_codes.lock().unwrap().clear();
+    if cfg.enabled && cfg.mode == RemoteMode::Tailscale {
+        if let Some(ts) = tailscale_path() {
+            // Only take down a mapping that is ours: the port may belong to someone else
+            // when switching on found it taken.
+            match serve_owner(&ts, cfg.https_port, cfg.port).await {
+                ServeOwner::Ours | ServeOwner::Unknown => {
+                    if let Err(e) = serve_off(&ts, cfg.https_port).await {
+                        log!("remote access: {e}");
+                    }
+                }
+                ServeOwner::Free | ServeOwner::Other(_) => {}
+            }
+        }
+    }
 }
 
 /// Makes a one-time pairing link.
@@ -225,8 +334,17 @@ pub fn pair(st: &State) -> Result<RemotePairResult> {
     if !r.config.lock().unwrap().enabled {
         return Err(invalid("remote access is off"));
     }
-    let Some(origin) = r.origin().filter(|_| r.tailscale.lock().unwrap().https) else {
-        return Err(err(ErrorCode::Unavailable, "Tailscale is not serving Muster yet"));
+    if r.listener.lock().unwrap().is_none() {
+        let why = r.error.lock().unwrap().clone().unwrap_or_else(|| "remote access is not listening".into());
+        return Err(err(ErrorCode::Unavailable, why));
+    }
+    let Some(origin) = r.origin() else {
+        let why = match r.config.lock().unwrap().mode {
+            RemoteMode::Tailscale => "Tailscale is not serving Muster yet",
+            RemoteMode::Lan => "this Mac has no local network address",
+            RemoteMode::Proxy => "enter the address devices open first",
+        };
+        return Err(err(ErrorCode::Unavailable, why));
     };
     let code = hex(&random_bytes(16));
     let mut codes = r.pair_codes.lock().unwrap();
@@ -273,7 +391,7 @@ pub fn device_seen(st: &State, id: &str) {
 // HTTP
 // ---------------------------------------------------------------------------
 
-async fn serve(st: Arc<State>, listener: TcpListener) {
+async fn serve(st: Arc<State>, listener: TcpListener, mode: RemoteMode) {
     loop {
         let (stream, peer) = match listener.accept().await {
             Ok(s) => s,
@@ -283,8 +401,13 @@ async fn serve(st: Arc<State>, listener: TcpListener) {
                 continue;
             }
         };
-        // `tailscale serve` connects from loopback; nothing else should reach this port.
-        if !peer.ip().is_loopback() {
+        // `tailscale serve` and a proxy on the Mac connect from loopback; in LAN mode
+        // only private addresses may connect, should the Mac sit on a public one.
+        let ok = match mode {
+            RemoteMode::Lan => local_peer(peer.ip()),
+            RemoteMode::Tailscale | RemoteMode::Proxy => peer.ip().is_loopback(),
+        };
+        if !ok {
             continue;
         }
         let _ = stream.set_nodelay(true);
@@ -376,7 +499,7 @@ async fn http(st: Arc<State>, mut stream: TcpStream) -> std::result::Result<(), 
 }
 
 async fn websocket(st: Arc<State>, mut stream: TcpStream, head: Head) -> std::result::Result<(), String> {
-    if !st.remote.origin_allowed(head.header("origin")) {
+    if !st.remote.origin_allowed(head.header("origin"), head.header("host")) {
         respond(&mut stream, 403, "text/plain", &[], b"origin not allowed").await;
         return Ok(());
     }
@@ -412,7 +535,7 @@ struct PairResponse {
 }
 
 async fn pair_request(st: &Arc<State>, stream: &mut TcpStream, head: Head) {
-    if !st.remote.origin_allowed(head.header("origin")) {
+    if !st.remote.origin_allowed(head.header("origin"), head.header("host")) {
         return respond(stream, 403, "text/plain", &[], b"origin not allowed").await;
     }
     let len: usize = head.header("content-length").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
@@ -567,6 +690,83 @@ async fn respond_len(stream: &mut TcpStream, code: u16, ctype: &str, extra: &[(&
 }
 
 // ---------------------------------------------------------------------------
+// Addresses
+// ---------------------------------------------------------------------------
+
+/// The Mac's address on the local network: the one its default route leaves from.
+/// `MUSTER_LAN_ADDRESS` overrides it (tests).
+fn lan_address() -> Option<Ipv4Addr> {
+    if let Ok(a) = std::env::var("MUSTER_LAN_ADDRESS") {
+        return a.parse().ok();
+    }
+    // Connecting a UDP socket sends nothing; it only picks the route. 192.0.2.1 is a
+    // documentation address, never a real host.
+    let s = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    s.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    match s.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
+        _ => None,
+    }
+}
+
+/// A peer allowed on the LAN listener: loopback, private, link-local, or Tailscale's
+/// shared range (100.64.0.0/10).
+fn local_peer(ip: IpAddr) -> bool {
+    let v4 = match ip {
+        IpAddr::V4(v) => v,
+        IpAddr::V6(v) => match v.to_ipv4_mapped() {
+            Some(v) => v,
+            None => return v.is_loopback(),
+        },
+    };
+    let [a, b, ..] = v4.octets();
+    v4.is_loopback() || v4.is_private() || v4.is_link_local() || (a == 100 && (64..128).contains(&b))
+}
+
+/// A `Host` header naming this Mac on the local network: an IPv4 address or a `.local`
+/// name, with an optional port. Any other name is refused (DNS rebinding).
+fn lan_host_ok(host: &str) -> bool {
+    let (name, port) = host.split_once(':').unwrap_or((host, ""));
+    let port_ok = port.is_empty() || (port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit()));
+    let name_ok = name.parse::<Ipv4Addr>().is_ok()
+        || (name.len() > 6
+            && name.to_ascii_lowercase().ends_with(".local")
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.'));
+    port_ok && name_ok
+}
+
+/// `http(s)://host[:port]`, lowercased, without a trailing slash or a default port.
+/// None for anything with a path, query, credentials or another scheme: the page
+/// expects to be served at the root.
+fn normalize_origin(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/').to_ascii_lowercase();
+    let (scheme, rest) = url.split_once("://")?;
+    if !matches!(scheme, "http" | "https") || rest.is_empty() {
+        return None;
+    }
+    if rest
+        .bytes()
+        .any(|b| matches!(b, b'/' | b'?' | b'#' | b'@' | b'\\') || b.is_ascii_whitespace() || b.is_ascii_control())
+    {
+        return None;
+    }
+    let rest = match rest.rsplit_once(':') {
+        Some((h, p)) if !h.is_empty() && !p.contains(']') => {
+            if p.is_empty() || p.len() > 5 || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            if (scheme, p) == ("https", "443") || (scheme, p) == ("http", "80") {
+                h
+            } else {
+                rest
+            }
+        }
+        _ => rest,
+    };
+    Some(format!("{scheme}://{rest}"))
+}
+
+// ---------------------------------------------------------------------------
 // Tailscale
 // ---------------------------------------------------------------------------
 
@@ -625,6 +825,62 @@ async fn serve_on(ts: &Path, https_port: u16, port: u16) -> std::result::Result<
     run_tailscale(ts, &["serve", "--bg", &https, &target]).await.map(|_| ())
 }
 
+/// Who `tailscale serve` forwards an HTTPS port to.
+#[derive(Debug, PartialEq)]
+enum ServeOwner {
+    /// Not served.
+    Free,
+    /// Forwarded to this listener.
+    Ours,
+    /// Forwarded elsewhere: the target, as Tailscale reports it.
+    Other(String),
+    /// `tailscale serve status` could not be read.
+    Unknown,
+}
+
+async fn serve_owner(ts: &Path, https_port: u16, port: u16) -> ServeOwner {
+    match run_tailscale(ts, &["serve", "status", "--json"]).await {
+        Ok(out) => match serde_json::from_str::<serde_json::Value>(out.trim()) {
+            Ok(v) => serve_owner_in(&v, https_port, port),
+            // Nothing served prints nothing (or `{}`).
+            Err(_) if out.trim().is_empty() => ServeOwner::Free,
+            Err(_) => ServeOwner::Unknown,
+        },
+        Err(_) => ServeOwner::Unknown,
+    }
+}
+
+/// Reads `tailscale serve status --json`: `TCP` lists the ports, `Web` the HTTP
+/// handlers by `host:port`.
+fn serve_owner_in(v: &serde_json::Value, https_port: u16, port: u16) -> ServeOwner {
+    let key = https_port.to_string();
+    let tcp = &v["TCP"][&key];
+    if tcp.is_null() {
+        return ServeOwner::Free;
+    }
+    if let Some(fwd) = tcp["TCPForward"].as_str() {
+        return ServeOwner::Other(fwd.to_string());
+    }
+    let ours = format!("http://127.0.0.1:{port}");
+    let suffix = format!(":{https_port}");
+    let mut targets = Vec::new();
+    if let Some(web) = v["Web"].as_object() {
+        for conf in web.iter().filter(|(h, _)| h.ends_with(&suffix)).map(|(_, c)| c) {
+            for h in conf["Handlers"].as_object().into_iter().flat_map(|m| m.values()) {
+                let t = h["Proxy"].as_str().map(str::to_string).unwrap_or_else(|| "a file or text handler".into());
+                targets.push(t);
+            }
+        }
+    }
+    let ours_only =
+        |t: &String| t.trim_end_matches('/') == ours || t.trim_end_matches('/') == format!("localhost:{port}");
+    match targets.iter().find(|t| !ours_only(t)) {
+        Some(other) => ServeOwner::Other(other.clone()),
+        None if targets.is_empty() => ServeOwner::Other("something else".into()),
+        None => ServeOwner::Ours,
+    }
+}
+
 async fn serve_off(ts: &Path, https_port: u16) -> std::result::Result<(), String> {
     let https = format!("--https={https_port}");
     run_tailscale(ts, &["serve", &https, "off"]).await.map(|_| ())
@@ -647,6 +903,50 @@ mod tests {
         assert_eq!(resolve_static(&root, "/assets/%2e%2e/x"), None);
         assert_eq!(resolve_static(&root, "/missing.js"), None);
         assert_eq!(resolve_static(&root, "/assets"), None);
+    }
+
+    #[test]
+    fn origins_are_normalised() {
+        assert_eq!(normalize_origin("https://Muster.Example.com/").as_deref(), Some("https://muster.example.com"));
+        assert_eq!(normalize_origin("https://muster.example.com:443").as_deref(), Some("https://muster.example.com"));
+        assert_eq!(normalize_origin("http://10.0.0.5:9000").as_deref(), Some("http://10.0.0.5:9000"));
+        assert_eq!(normalize_origin("https://[fd00::1]:8443").as_deref(), Some("https://[fd00::1]:8443"));
+        assert_eq!(normalize_origin("https://example.com/muster"), None);
+        assert_eq!(normalize_origin("https://user@example.com"), None);
+        assert_eq!(normalize_origin("ftp://example.com"), None);
+        assert_eq!(normalize_origin("https://example.com:x"), None);
+        assert_eq!(normalize_origin("example.com"), None);
+    }
+
+    #[test]
+    fn lan_hosts_and_peers() {
+        assert!(lan_host_ok("192.168.1.20:7318"));
+        assert!(lan_host_ok("my-mac.local:7318"));
+        assert!(lan_host_ok("10.0.0.2"));
+        assert!(!lan_host_ok("rebind.example.com:7318"));
+        assert!(!lan_host_ok("192.168.1.20:abc"));
+        assert!(!lan_host_ok(".local"));
+        for ip in ["192.168.1.9", "10.1.2.3", "172.16.0.1", "169.254.1.1", "100.100.1.1", "127.0.0.1"] {
+            assert!(local_peer(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["8.8.8.8", "100.200.1.1", "172.32.0.1", "2001:db8::1"] {
+            assert!(!local_peer(ip.parse().unwrap()), "{ip}");
+        }
+        assert!(local_peer("::ffff:192.168.0.4".parse().unwrap()));
+    }
+
+    #[test]
+    fn who_serves_a_tailnet_port() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"TCP":{"8443":{"HTTPS":true},"8444":{"HTTPS":true},"9000":{"TCPForward":"127.0.0.1:22"}},
+                "Web":{"host.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:7318"}}},
+                       "host.example.ts.net:8444":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:7319"}}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(serve_owner_in(&v, 8443, 7318), ServeOwner::Ours);
+        assert_eq!(serve_owner_in(&v, 8443, 7319), ServeOwner::Other("http://127.0.0.1:7318".into()));
+        assert_eq!(serve_owner_in(&v, 9000, 7319), ServeOwner::Other("127.0.0.1:22".into()));
+        assert_eq!(serve_owner_in(&v, 443, 7319), ServeOwner::Free);
     }
 
     #[test]

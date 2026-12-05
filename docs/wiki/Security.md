@@ -22,9 +22,22 @@ Settings → About → Check for new versions.
 
 ## Remote access
 
-Off by default. When you turn it on in Settings, Muster asks Tailscale to serve a second,
-separate port on your tailnet over HTTPS (`https://<your Mac>.ts.net:8443`). Nothing is
-opened to the internet or to your local network.
+Off by default. When you turn it on in Settings, Muster opens a second, separate port
+for devices, served one of three ways:
+
+- **Tailscale** (the default): the port listens on the Mac only, and Tailscale serves it
+  on your tailnet over HTTPS (`https://<your Mac>.ts.net:8443` by default). Nothing is opened to
+  the internet or to your local network.
+- **Local network**: the port takes plain HTTP from devices on your network, and only
+  from private addresses. Nothing is encrypted, the device's token included, so anyone
+  on the same network can watch the traffic or take the token. Use it only on a network
+  you trust.
+- **Your own proxy or tunnel**: the port listens on the Mac only, and your proxy or
+  tunnel decides who reaches it. Serve it over HTTPS, and keep in mind that a public
+  tunnel makes the pairing and connect pages reachable by anyone (pairing still needs a
+  one-time link, and connecting a device token).
+
+In every mode:
 
 - Only devices you pair can connect. Pairing uses a one-time link (shown as a QR code)
   that expires after 10 minutes.

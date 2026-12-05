@@ -2,6 +2,12 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## Unreleased
+
+### New
+
+- **Remote access without Tailscale.** Settings → Remote access now lets you choose how devices reach Muster: through Tailscale as before, straight over your local network on a port you pick (plain HTTP, for a network you trust), or through your own reverse proxy or tunnel, such as Caddy, nginx or a Cloudflare Tunnel, at an address you enter. Pairing works the same way in all three. The ports can be changed too, including the one on your tailnet (443 gives an address without a port).
+
 ## v0.1.8 (2026-12-04)
 
 ### New

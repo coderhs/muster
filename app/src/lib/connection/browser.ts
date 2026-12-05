@@ -56,7 +56,7 @@ async function pairDevice(code: string): Promise<string> {
 }
 
 /**
- * Remote access: a page served by the daemon through Tailscale pairs with `#pair=<code>`
+ * Remote access: a page served by the daemon's remote listener pairs with `#pair=<code>`
  * and then keeps its device token; it never asks for the master token.
  *
  * URL and token come from, in order: `?daemon=` / `#token=` on the page URL (the
@@ -83,7 +83,9 @@ export function browserPlatform(): Platform {
     here.hash = "";
     history.replaceState(null, "", here.toString());
   }
-  const remote = !import.meta.env.DEV && location.protocol === "https:" && !["localhost", "127.0.0.1"].includes(location.hostname);
+  // A page the daemon's remote listener served: over Tailscale or a proxy (https) or
+  // straight from the local network (http). It pairs instead of asking for a token.
+  const remote = !import.meta.env.DEV && !qUrl && !["localhost", "127.0.0.1"].includes(location.hostname);
   return {
     kind: "browser",
     async openUrl(url) {

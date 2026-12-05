@@ -1,6 +1,7 @@
 # Remote access: phone and tablet
 
-Status: step 1 built (2026-11-15). Steps 2 to 4 not started. This is the roadmap's phases 8
+Status: step 1 built (2026-11-15), with local-network and own-proxy serving added
+(2026-12-05). Steps 2 to 4 not started. This is the roadmap's phases 8
 and 9 for a single user with several devices.
 
 ## Goal
@@ -15,17 +16,21 @@ session keeps running on the Mac; the other device only draws the board and term
 
 ## Decisions
 
-- **Tailscale, not plain LAN.** The daemon is a shell on the Mac. `tailscale serve`
-  gives HTTPS with a real certificate, works away from home, and opens nothing to the
-  internet. Muster runs no service of its own.
+- **Tailscale by default, but not required.** The daemon is a shell on the Mac.
+  `tailscale serve` gives HTTPS with a real certificate, works away from home, and opens
+  nothing to the internet, so it is the default. Serving is kept apart from pairing,
+  though: the same listener can instead take plain HTTP on the local network, or sit
+  behind the user's own reverse proxy or tunnel. Pairing, device tokens and origin
+  checks work the same in all three.
 - **A web app, not a native app.** The daemon serves the same front end the desktop app
   uses. Installed to the home screen it opens like an app. No App Store and no paid Apple
   developer account.
 - **Per-device tokens.** Each device is paired with a one-time link (QR code) and gets
   its own token, which can be revoked on its own. The master token never leaves the Mac.
-- **A separate listener.** Remote connections arrive on their own loopback port, so the
-  daemon knows a connection is remote without trusting addresses (everything `tailscale
-  serve` proxies comes from loopback).
+- **A separate listener.** Remote connections arrive on their own port, so the daemon
+  knows a connection is remote without trusting addresses (everything `tailscale serve`
+  or a local proxy forwards comes from loopback). In local-network mode the port is on
+  every interface but takes only private addresses.
 
 ## Steps
 
@@ -38,6 +43,8 @@ session keeps running on the Mac; the other device only draws the board and term
    - The page pairs from `#pair=<code>` and keeps its device token. An unpaired device
      sees how to pair instead of a token prompt.
    - The app bundle carries the web app in `Contents/Resources/web`.
+   - Also served without Tailscale (2026-12-05): on the local network, or behind the
+     user's own proxy or tunnel. See "Ways to serve it".
    - Tests: `crates/musterd/tests/remote.rs` (with a stand-in `tailscale`). It was also
      checked once against the real Tailscale on this Mac: page and assets over HTTPS,
      pairing, a device session over `wss://`, revocation, and switching off.
@@ -49,13 +56,39 @@ session keeps running on the Mac; the other device only draws the board and term
    buttons, and the key row.
 4. **Alerts on the phone** through ntfy: a card needs you, a card is done.
 
+## Ways to serve it
+
+Pick one in Settings → Remote access, then turn it on.
+
+- **Tailscale** (default). The first time, Tailscale may need HTTPS certificates turned
+  on for the tailnet (admin console, DNS page); Settings says so if they are off. The
+  device must be logged in to the same tailnet. The Tailscale port (default 8443) and
+  the local port Tailscale forwards to (default 7318) can be changed.
+- **Local network.** Pick a port (default 7318). Devices on the same network open
+  `http://<the Mac's address>:<port>/`. Plain HTTP: the device's token and everything
+  shown travel unencrypted, so use it only on a network you trust. The macOS firewall,
+  when on, may ask to allow incoming connections. A page served over plain HTTP is not
+  a secure context, so the browser may refuse some things, such as copying to the
+  clipboard from buttons.
+- **My own proxy or tunnel.** Muster listens on `127.0.0.1:<port>`. Point your proxy
+  or tunnel at it (WebSockets must pass through) and enter the address devices open,
+  such as `https://muster.example.com`. It must be served at the root, not under a
+  path. For example, with Caddy:
+
+  ```
+  muster.example.com {
+      reverse_proxy 127.0.0.1:7318
+  }
+  ```
+
+  or a named Cloudflare Tunnel whose service is `http://127.0.0.1:7318` (a quick
+  tunnel's address changes every run, so the address in Settings would too).
+
 ## Trying it
 
-1. In Muster on the Mac, open Settings → Remote access and turn it on. The first time,
-   Tailscale may need HTTPS certificates turned on for the tailnet (admin console, DNS
-   page); Settings says so if they are off.
-2. Click "Pair a device…" and scan the QR code with the tablet or phone camera. The
-   device must be logged in to the same tailnet.
+1. In Muster on the Mac, open Settings → Remote access, pick how to serve it, and turn
+   it on.
+2. Click "Pair a device…" and scan the QR code with the tablet or phone camera.
 3. On iPhone or iPad: Share → Add to Home Screen. On Android: menu → Install app (or Add
    to Home screen).
 
@@ -68,5 +101,7 @@ session keeps running on the Mac; the other device only draws the board and term
   An editor or a browser preview of the project does not, except through a terminal card.
 - **Terminal size is shared.** With the same card open on two devices the terminal takes
   the smaller size.
-- **Ports are fixed** (7318 on the Mac, 8443 on the tailnet), so only one Muster on the
-  Mac can have remote access on at a time (stable or dev, not both).
+- **One port each.** Both the listener's port (default 7318) and the Tailscale port
+  (default 8443; 443 leaves it out of the address) can be changed in Settings. Two
+  Muster daemons (stable and dev) can both have remote access on when their ports
+  differ.

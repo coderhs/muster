@@ -457,7 +457,7 @@ async fn handle(ctx: &mut Ctx, req_id: u64, m: Method) -> Result<Reply> {
         }
 
         Method::RemoteStatus(_) => to_value(crate::remote::status(&st)),
-        Method::RemoteSet(p) => to_value(crate::remote::set_enabled(&st, p.enabled).await?),
+        Method::RemoteSet(p) => to_value(crate::remote::set(&st, p).await?),
         Method::RemotePair(_) => to_value(crate::remote::pair(&st)?),
         Method::RemoteRevoke(p) => to_value(crate::remote::revoke(&st, &p.id)?),
 

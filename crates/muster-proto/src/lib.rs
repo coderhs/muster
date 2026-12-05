@@ -1718,11 +1718,25 @@ pub struct CommentListResult {
 }
 
 // ---------------------------------------------------------------------------
-// Remote access (devices reaching the daemon through `tailscale serve`)
+// Remote access (devices reaching the daemon's second listener)
 // ---------------------------------------------------------------------------
 
-/// A paired device: a phone, tablet or other computer that reaches the daemon over
-/// Tailscale with its own token.
+/// How devices reach the remote listener.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RemoteMode {
+    /// `tailscale serve` proxies HTTPS on the tailnet to a loopback port.
+    #[default]
+    Tailscale,
+    /// The listener takes plain HTTP from the local network on its port.
+    Lan,
+    /// The user's own reverse proxy or tunnel forwards to a loopback port; devices open
+    /// `publicUrl`.
+    Proxy,
+}
+
+/// A paired device: a phone, tablet or other computer that reaches the daemon's remote
+/// listener with its own token.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
@@ -1751,11 +1765,17 @@ pub struct TailscaleInfo {
 #[serde(rename_all = "camelCase")]
 pub struct RemoteStatus {
     pub enabled: bool,
-    /// Loopback port of the remote listener (what `tailscale serve` proxies to).
+    #[serde(default)]
+    pub mode: RemoteMode,
+    /// Port of the remote listener: on loopback for `tailscale` and `proxy`, on every
+    /// interface for `lan`.
     pub port: u16,
-    /// Port devices use on the Mac's tailnet name.
+    /// Port devices use on the Mac's tailnet name (`tailscale` only).
     pub https_port: u16,
-    /// The address devices open, once Tailscale serves it.
+    /// The address devices open in `proxy` mode, as the user entered it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_url: Option<String>,
+    /// The address devices open, once the listener is reachable that way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// The built front end was found, so the daemon can serve it.
@@ -1771,6 +1791,17 @@ pub struct RemoteStatus {
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSetParams {
     pub enabled: bool,
+    /// Left out: keep the current one. The same for the fields below.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<RemoteMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// For `tailscale`: the HTTPS port on the tailnet name (443 for no port in the address).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub https_port: Option<u16>,
+    /// For `proxy`: the origin devices open, such as `https://muster.example.com`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

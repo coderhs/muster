@@ -2,7 +2,7 @@
   import { computer } from "../os";
   import { onDestroy, onMount } from "svelte";
   import { useApp } from "../state/context";
-  import type { RemoteStatus } from "../protocol/types";
+  import type { RemoteMode, RemoteStatus } from "../protocol/types";
   import { agoLabel } from "./time";
 
   const app = useApp();
@@ -12,13 +12,34 @@
   let now = $state(Date.now());
   let off: (() => void) | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
+  // How to serve, as edited here; saved with the switch or with Save.
+  let mode = $state<RemoteMode>("tailscale");
+  let port = $state("");
+  let httpsPort = $state("");
+  let publicUrl = $state("");
+
+  const MODES: { id: RemoteMode; title: string }[] = [
+    { id: "tailscale", title: "Tailscale" },
+    { id: "lan", title: "Local network" },
+    { id: "proxy", title: "My own proxy or tunnel" },
+  ];
+
+  function take(s: RemoteStatus) {
+    status = s;
+    mode = s.mode ?? "tailscale";
+    port = String(s.port);
+    httpsPort = String(s.httpsPort);
+    publicUrl = s.publicUrl ?? "";
+  }
 
   onMount(() => {
-    app.call("remote.status", {}, true).then((s) => (status = s)).catch(() => {});
+    app.call("remote.status", {}, true).then(take).catch(() => {});
     off = app.client.on("remote.changed", (s) => {
       // A newly paired device means the code on screen was used.
       if (pairing && status && s.devices.length > status.devices.length) pairing = null;
-      status = s;
+      // Keep what is being edited; the rest follows the daemon.
+      if (dirty) status = s;
+      else take(s);
     });
     timer = setInterval(() => {
       now = Date.now();
@@ -30,11 +51,26 @@
     if (timer) clearInterval(timer);
   });
 
+  const dirty = $derived(
+    !!status &&
+      (mode !== (status.mode ?? "tailscale") ||
+        port.trim() !== String(status.port) ||
+        (mode === "tailscale" && httpsPort.trim() !== String(status.httpsPort)) ||
+        (mode === "proxy" && publicUrl.trim() !== (status.publicUrl ?? ""))),
+  );
+
   async function setEnabled(on: boolean) {
     busy = true;
     try {
-      status = await app.call("remote.set", { enabled: on });
-      if (!on) pairing = null;
+      const params: { enabled: boolean; mode: RemoteMode; port?: number; httpsPort?: number; publicUrl?: string } = {
+        enabled: on,
+        mode,
+        port: Number(port.trim()),
+      };
+      if (mode === "tailscale") params.httpsPort = Number(httpsPort.trim());
+      if (mode === "proxy") params.publicUrl = publicUrl.trim();
+      take(await app.call("remote.set", params));
+      pairing = null;
     } catch {
       /* toast shown */
     } finally {
@@ -82,17 +118,64 @@
     <label class="opt">
       <input type="checkbox" checked={status.enabled} disabled={busy} onchange={(e) => setEnabled((e.currentTarget as HTMLInputElement).checked)} />
       <span>
-        <b>Use Muster from your phone or tablet over Tailscale</b>
-        <small>
-          Sessions keep running on this {computer()}; other devices only show the board and terminals. Only devices you pair can connect, and only through your
-          tailnet.
-        </small>
+        <b>Use Muster from your phone, tablet or another computer</b>
+        <small>Sessions keep running on this {computer()}; other devices only show the board and terminals. Only devices you pair can connect.</small>
       </span>
     </label>
 
+    <div class="modes" role="radiogroup" aria-label="How devices reach this {computer()}">
+      {#each MODES as m (m.id)}
+        <label class="opt mode">
+          <input type="radio" name="remote-mode" value={m.id} checked={mode === m.id} disabled={busy} onchange={() => (mode = m.id)} />
+          <span>
+            <b>{m.title}</b>
+            {#if m.id === "tailscale"}
+              <small>HTTPS through <code>tailscale serve</code>, at home or away. Nothing is opened to the internet or your local network.</small>
+            {:else if m.id === "lan"}
+              <small>
+                Plain HTTP on a port, for devices on the same network. Nothing is encrypted, the device's token included: use it only on a network you trust.
+              </small>
+            {:else}
+              <small>Muster listens on this {computer()} only. Point Caddy, nginx, a Cloudflare Tunnel or similar at it, and enter the address devices open.</small>
+            {/if}
+          </span>
+        </label>
+      {/each}
+    </div>
+
+    <div class="fields">
+      {#if mode === "tailscale"}
+        <label>
+          <small>Tailscale port</small>
+          <input class="field port" inputmode="numeric" bind:value={httpsPort} disabled={busy} />
+        </label>
+      {/if}
+      <label>
+        <small>{mode === "tailscale" ? "Local port" : "Port"}</small>
+        <input class="field port" inputmode="numeric" bind:value={port} disabled={busy} />
+      </label>
+      {#if mode === "proxy"}
+        <label class="grow">
+          <small>Address devices open</small>
+          <input class="field" placeholder="https://muster.example.com" bind:value={publicUrl} disabled={busy} spellcheck="false" autocapitalize="off" />
+        </label>
+      {/if}
+    </div>
+    {#if mode === "tailscale"}
+      <small class="hint">Devices open this port on the {computer()}'s tailnet name; 443 leaves it out of the address. The local port is what Tailscale forwards to.</small>
+    {:else if mode === "proxy"}
+      <small class="hint">Forward it, WebSockets included, to <code>http://127.0.0.1:{port || status.port}</code>.</small>
+    {/if}
+
+    {#if dirty}
+      <div>
+        <button class="btn small" disabled={busy} onclick={() => setEnabled(status!.enabled)}>{status.enabled ? "Save and restart" : "Save"}</button>
+      </div>
+    {/if}
+
     {#if status.enabled}
       {#if busy}
-        <small>Setting up Tailscale…</small>
+        <small>Starting…</small>
       {:else if status.error}
         <p class="warn">{status.error}</p>
       {:else if status.url}
@@ -102,7 +185,7 @@
         </div>
       {/if}
 
-      {#if status.url && !status.error}
+      {#if status.url && !status.error && !dirty}
         {#if pairing}
           <div class="pair">
             <div class="qr" aria-label="Pairing QR code">{@html pairing.svg}</div>
@@ -133,7 +216,12 @@
           {/each}
         </ul>
       {/if}
-      <small>The {computer()} must stay awake and connected for devices to reach it.</small>
+      <small>
+        The {computer()} must stay awake and connected for devices to reach it.
+        {#if status.mode === "lan"}
+          If they cannot connect, check that the {computer()}'s firewall allows incoming connections to Muster.
+        {/if}
+      </small>
     {/if}
   {/if}
 </section>
@@ -151,6 +239,32 @@
   }
   .opt input {
     margin-top: 3px;
+  }
+  .modes {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-left: 24px;
+  }
+  .fields {
+    display: flex;
+    gap: 8px;
+    padding-left: 24px;
+  }
+  .fields label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .fields .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .port {
+    width: 80px;
+  }
+  .hint {
+    padding-left: 24px;
   }
   .opt span,
   .pair-text {
