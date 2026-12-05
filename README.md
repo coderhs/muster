@@ -241,26 +241,6 @@ sessions running. Quit the app and only the daemon stays: the agents keep workin
 agents themselves use what they always use; Muster shows each one's memory and CPU on its
 card.
 
-**How is it different from Claude Squad, Conductor, Vibe Kanban and the others?** There
-are good tools in this space, and each makes different choices:
-
-- **Claude Squad** and **CCManager** are terminal UIs. Claude Squad uses tmux and
-  worktrees like Muster does; both are lighter and work over SSH, but have no board, diff
-  review or phone access.
-- **Conductor** is a polished Mac app with its own iOS app. It is Mac only and not open
-  source.
-- **Superset** and **Nimbalyst** (formerly Crystal) are open-source desktop apps with
-  worktrees and mobile access. Superset's remote and mobile access are part of a paid
-  plan; Nimbalyst fully supports Claude Code and Codex.
-- **Vibe Kanban** is the closest idea, a kanban board for agents, as a web UI. Its
-  company closed in April 2026 and it is now community maintained.
-- **Claude Code Desktop** runs parallel Claude sessions with worktrees, diff comments and
-  cloud sessions. It is Claude only.
-
-Muster's own choices: every card is the agent's real terminal, sessions live in tmux and
-survive the app quitting, several agents can share one board, and remote access goes
-over your own Tailscale with no account, relay or paid plan.
-
 **Why is the Mac app not signed?** An Apple Developer ID costs $99 a year, which is a lot
 for a side project that may have only one user. If people find Muster useful, I will pay
 for it. Until then, installing with Homebrew takes care of the warning for you.
