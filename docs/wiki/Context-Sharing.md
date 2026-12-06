@@ -55,6 +55,9 @@ done or stuck. The message reaches the parent between turns, so the parent shoul
 its turn while it waits.
 
 - `--agent` picks the agent (default: the caller's). `--title` names the card.
+- `--model ID` starts the agent with that model (Claude Code, Codex, Cursor, Gemini,
+  Antigravity, Qwen Code, GitHub Copilot and Pi). opencode cannot take one; use Pi for
+  a chosen OpenRouter model. See [Agents](Agents.md#choosing-a-model). Without it the agent uses its own default, not the caller's model.
 - Without `--worktree` the new card works in the caller's folder. Give it work that
   doesn't touch the same files, or a branch of its own: `--worktree BRANCH` creates a
   worktree for it, like `card new --worktree`.
@@ -75,8 +78,8 @@ muster doctor                 # report for a bug report
 muster project add <path> [--name N]
 muster board <project>
 muster summary <project> [--since today|yesterday|7d|30d]
-muster card new <project> [--agent A] [--title T] [--prompt P] [--cwd DIR]
-                          [--worktree BRANCH] [--resume ID] [--start]
+muster card new <project> [--agent A] [--model ID] [--title T] [--prompt P]
+                          [--cwd DIR] [--worktree BRANCH] [--resume ID] [--start]
 muster card move|start|kill|rm <card>
 muster attach <card>
 muster stats
@@ -94,7 +97,7 @@ muster notes set|append <text>
 muster comment add <text> [--card <card>]
 muster comment list [<card>]
 muster send <card> <text>
-muster spawn <task> [--agent A] [--title T] [--worktree BRANCH]
+muster spawn <task> [--agent A] [--model ID] [--title T] [--worktree BRANCH]
 ```
 
 Claude Code cards get a `muster` skill that explains these commands to the agent.

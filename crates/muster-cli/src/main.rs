@@ -18,8 +18,8 @@ const USAGE: &str = "usage: muster <command>
   board <project>                     columns and cards (project id or name)
   summary <project> [--since today|yesterday|7d|30d]
                                       what was worked on (default today)
-  card new <project> [--column C] [--agent A] [--title T] [--prompt P]
-                     [--cwd DIR] [--worktree BRANCH] [--start]
+  card new <project> [--column C] [--agent A] [--model ID] [--title T]
+                     [--prompt P] [--cwd DIR] [--worktree BRANCH] [--start]
   card move <card> <column> [--before CARD] [--after CARD]
   card start <card>
   card kill <card>                    kill the card's session
@@ -38,10 +38,15 @@ For agents inside a card ($MUSTER_CARD_ID is the caller):
   comment add <text> [--card CARD]    comment on my card (or a linked one), signed as me
   comment list [<card>]               comments on my card (or a linked one)
   send <card> <text>                  delivered when that agent is between turns
-  spawn <task> [--agent A] [--title T] [--worktree BRANCH]
+  spawn <task> [--agent A] [--model ID] [--title T] [--worktree BRANCH]
                                       new linked card that works on <task> and
                                       reports back to mine with `send`
                                       (a human outside a card adds --card CARD)
+
+--model passes ID to the agent's model option (claude, cursor, antigravity,
+copilot, pi: --model; codex, gemini, qwen: -m); without it the agent uses its
+own default. opencode and grok refuse it; for an OpenRouter model, use
+--agent pi --model openrouter/<model>.
 
 Cards may be given by id or unique id prefix; columns by id or title.
 Uses $MUSTER_HOME (default ~/Library/Application Support/Muster, or
@@ -207,6 +212,7 @@ async fn run(args: Vec<String>) -> Result<i32, String> {
                     start: a.has("--start"),
                     worktree: a.get("--worktree").map(|branch| WorktreeSpec { branch }),
                     resume_session_id: a.get("--resume"),
+                    model: a.get("--model"),
                 }))
                 .await?;
             println!("{}  {}  {}", r.card.id, r.card.status.as_str(), r.card.cwd);
@@ -258,8 +264,8 @@ async fn run(args: Vec<String>) -> Result<i32, String> {
             if r.cards.is_empty() {
                 println!("(no linked cards)");
             }
-            for card in r.cards {
-                println!("{}  {:<9} {:<8} {}", card.id, card.status.as_str(), card.agent_id, card.title);
+            for card in &r.cards {
+                println!("{}", context_line(card));
             }
         }
         ("context", "read") => {
@@ -434,6 +440,7 @@ async fn run(args: Vec<String>) -> Result<i32, String> {
                     agent_id: a.get("--agent"),
                     title: a.get("--title"),
                     worktree: a.get("--worktree").map(|branch| WorktreeSpec { branch }),
+                    model: a.get("--model"),
                 }))
                 .await?;
             println!("{}  {}  {}  {}", r.card.id, r.card.status.as_str(), r.card.agent_id, r.card.title);
@@ -508,15 +515,17 @@ fn ended(c: &SummaryCard) -> &'static str {
     }
 }
 
+/// `s` cut to `n` characters, ending in `…` when cut.
+fn clip(s: &str, n: usize) -> String {
+    if s.chars().count() > n {
+        s.chars().take(n - 1).chain(['…']).collect()
+    } else {
+        s.to_string()
+    }
+}
+
 fn summary_text(project: &str, since: &str, r: &ProjectSummaryResult) -> String {
     use std::fmt::Write;
-    let clip = |s: &str, n: usize| -> String {
-        if s.chars().count() > n {
-            s.chars().take(n - 1).chain(['…']).collect()
-        } else {
-            s.to_string()
-        }
-    };
     let t = &r.totals;
     let mut out = format!(
         "{project}, {since}: {} card(s) worked on, {} working, {} finished, {} created\n",
@@ -562,6 +571,13 @@ fn summary_text(project: &str, since: &str, r: &ProjectSummaryResult) -> String 
         }
     }
     out
+}
+
+/// One `context list` line: id, status, agent, model (reported, else the one chosen at
+/// start, else `-`) and title.
+fn context_line(card: &Card) -> String {
+    let model = card.model.as_deref().or(card.launch_model.as_deref()).unwrap_or("-");
+    format!("{}  {:<9} {:<8} {:<16} {}", card.id, card.status.as_str(), card.agent_id, clip(model, 16), card.title)
 }
 
 /// `text` in lines of at most `width` characters, each after `indent`.
@@ -656,6 +672,22 @@ mod tests {
         assert_eq!(wto, to);
         assert!((to - wfrom - 7 * day).abs() <= 3_600_000);
         assert!(since_range("3w").is_none());
+    }
+
+    #[test]
+    fn context_lines_show_the_model() {
+        let mut card: Card = serde_json::from_value(serde_json::json!({
+            "id": "c1", "projectId": "p", "columnId": "k", "rank": "V", "title": "Fix the parser",
+            "agentId": "claude", "cwd": "/w", "status": "idle", "statusSince": 0, "unread": false,
+            "hasSession": true, "createdAt": 0, "updatedAt": 0
+        }))
+        .unwrap();
+        assert_eq!(context_line(&card), format!("c1  idle      claude   {:<16} Fix the parser", "-"));
+        card.launch_model = Some("model-a".into());
+        assert!(context_line(&card).contains(" model-a "), "{}", context_line(&card));
+        // The model the agent reports wins over the one it was started with.
+        card.model = Some("Model A".into());
+        assert!(context_line(&card).contains(" Model A "), "{}", context_line(&card));
     }
 
     #[test]

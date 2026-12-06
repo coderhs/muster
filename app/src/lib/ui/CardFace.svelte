@@ -10,7 +10,7 @@
   import ContextMeter from "./ContextMeter.svelte";
   import StatsChip from "./StatsChip.svelte";
   import { useApp } from "../state/context";
-  import { caps, failedExitLine, reasonLabel } from "../agent/agent";
+  import { caps, failedExitLine, modelInfo, reasonLabel } from "../agent/agent";
 
   let {
     card,
@@ -76,7 +76,7 @@
   {/if}
   <div class="meta">
     <StatusBadge status={card.status} since={card.statusSince} settingUp={card.setup?.state === "running"} sleeping={isSleeping(card)} source={caps(agent).statusSource} />
-    {#if card.model}<span class="chip model" title="Model: {card.model}">{card.model}</span>{/if}
+    {#if modelInfo(card)}{@const m = modelInfo(card)!}<span class="chip model" title={m.title}>{m.label}</span>{/if}
     {#if card.context && caps(agent).context}<ContextMeter context={card.context} />{/if}
     {#if card.priority}
       <span class="prio p-{card.priority}" title="{PRIORITY_LABEL[card.priority]} priority">

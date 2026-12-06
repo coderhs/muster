@@ -61,7 +61,7 @@ Agent    {id, label, color, installed}
 | `column.update` | `{id, title?, color?, category?, position?, sort?}` | `{column}` |
 | `column.sortCards` | `{id, by}` | `{cards}`: sorts the cards once and returns those that moved |
 | `column.delete` | `{id, moveCardsTo}` | `{}` |
-| `card.create` | `{projectId, columnId, title?, agentId, cwd?, prompt?, start?: bool, worktree?: {branch}, resumeSessionId?}` | `{card}` |
+| `card.create` | `{projectId, columnId, title?, agentId, cwd?, prompt?, start?: bool, worktree?: {branch}, resumeSessionId?, model?}` | `{card}` |
 | `card.update` | `{id, title?, prompt?, notes?, priority?, dueAt?}` | `{card}` |
 | `card.move` | `{id, columnId, before?: cardId, after?: cardId}` | `{card}` (daemon computes `rank`) |
 | `card.delete` | `{id, killSession?: bool}` | `{}` |
@@ -84,6 +84,13 @@ Rules:
 - `card.create` with `resumeSessionId` stores it as the card's `agentSessionId`, so the
   card resumes that existing agent session when started. It cannot be combined with
   `worktree`; `cwd` must be the folder the session was created in.
+- `card.create` and `card.spawn` with `model` store it as the card's `launchModel` and
+  start (and resume) the agent with it: `--model <id>` for Claude Code, Cursor,
+  Antigravity, GitHub Copilot and Pi, `-m <id>` for Codex, Gemini and Qwen Code. opencode
+  (its v2 TUI has no model option), Grok and the shell refuse it (`invalid`), as do ids
+  with spaces or a leading `-`. Without `model` the agent uses its own default; a
+  spawned card does not inherit its parent's. The opencode refusal suggests the `pi`
+  agent, which reaches the same OpenRouter models (`model: "openrouter/<model>"`).
 - A session's size is the smallest size among attached clients that are not `watch`.
   `watch` clients never affect the size.
 - After `session.attach`, the first bytes a client receives must reproduce the current
@@ -165,6 +172,8 @@ SetupInfo       {state: "running"|"failed", exitCode?}
   "big-pickle"): Claude Code's status line and `SessionStart` hook, Codex's per-turn
   `turn_context`, Cursor's `sessionStart` hook, opencode's session. Absent until reported
   (always for Gemini and Antigravity, which report nothing); kept after the session ends.
+- `launchModel` is the model id the card's agent is started with, as given to
+  `card.create` or `card.spawn`. Absent: the agent's default.
 
 ### Automatic titles
 
@@ -307,7 +316,7 @@ ProcStats {memBytes, cpuPercent, processes}
 | `message.send` | `{cardId, fromCardId?, text}` | `{message}` |
 | `message.cancel` | `{id}` | `{}` (`conflict` if already delivered) |
 | `card.handoff` | `{id, agentId?}` | `{card}` |
-| `card.spawn` | `{id, prompt, agentId?, title?, worktree?: {branch}}` | `{card}` |
+| `card.spawn` | `{id, prompt, agentId?, title?, worktree?: {branch}, model?}` | `{card}` |
 
 ### Events
 

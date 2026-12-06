@@ -21,7 +21,7 @@
   import { authorLabel } from "./authors";
   import { agoLabel } from "./time";
   import { clock } from "../state/clock.svelte";
-  import { caps, reasonLabel } from "../agent/agent";
+  import { caps, modelInfo, reasonLabel } from "../agent/agent";
   import { aiRename, requestAiRename } from "./aiRename";
 
   let { cardId }: { cardId: Id } = $props();
@@ -589,7 +589,7 @@
 
           <section class="info">
             <div><span>Agent</span>{agent.label}</div>
-            {#if card.model}<div><span>Model</span>{card.model}</div>{/if}
+            {#if modelInfo(card)}{@const m = modelInfo(card)!}<div title={m.title}><span>Model</span>{m.label}{#if card.model && card.launchModel && card.model !== card.launchModel}<small> · started with {card.launchModel}</small>{/if}</div>{/if}
             {#if cap.resume && card.agentId !== "shell" && (app.settings?.idleStopMinutes || card.keepRunning)}
               <div>
                 <span>When idle</span>

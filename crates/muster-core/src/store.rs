@@ -300,6 +300,8 @@ pub struct NewCard<'a> {
     pub prompt: Option<&'a str>,
     /// An existing agent session the card resumes when started.
     pub agent_session_id: Option<&'a str>,
+    /// Model id the agent is started with; `None` for the agent's default.
+    pub launch_model: Option<&'a str>,
     /// One of [`title_source`].
     pub title_source: &'a str,
 }
@@ -336,15 +338,16 @@ pub struct CardPatch {
 /// The stored columns a new card is inserted with.
 const CARD_INSERT_COLS: &str = "id, project_id, column_id, rank, title, agent_id, cwd, branch, prompt, notes, \
      priority, due_at, agent_session_id, status, status_since, turn_started_at, last_activity_at, \
-     unread, created_at, updated_at, needs_you_reason, pending_approval, context, title_source, setup, restorable";
+     unread, created_at, updated_at, needs_you_reason, pending_approval, context, title_source, setup, restorable, \
+     launch_model";
 
-/// What a card is read with: the insert columns, then the derived comment count and
-/// the notes' last editor.
+/// What a card is read with: the first insert columns, then the derived comment count,
+/// the notes' last editor and the columns added later (in [`card_from_row`]'s order).
 const CARD_COLS: &str = "id, project_id, column_id, rank, title, agent_id, cwd, branch, prompt, notes, \
      priority, due_at, agent_session_id, status, status_since, turn_started_at, last_activity_at, \
      unread, created_at, updated_at, needs_you_reason, pending_approval, context, title_source, setup, restorable, \
      (SELECT COUNT(*) FROM comments WHERE comments.card_id = cards.id), notes_edited_by, notes_edited_at, model, \
-     keep_running, idle_stopped_at, idle_kept, last_message, failed_exit";
+     keep_running, idle_stopped_at, idle_kept, last_message, failed_exit, launch_model";
 
 const COMMENT_COLS: &str =
     "id, card_id, author_kind, author_card_id, author_agent_id, author_card_title, text, created_at";
@@ -406,6 +409,7 @@ fn card_from_row(r: &Row) -> rusqlite::Result<Card> {
         idle_kept: r.get(32)?,
         last_message: r.get(33)?,
         failed_exit: r.get::<_, Option<String>>(34)?.and_then(|s| serde_json::from_str(&s).ok()),
+        launch_model: r.get(35)?,
     })
 }
 
@@ -493,7 +497,7 @@ impl Store {
     /// Adds columns that came in outside the numbered migrations, so they work
     /// whichever order branches that each add a migration are merged in.
     fn ensure_columns(&mut self) -> Result<()> {
-        const EXTRA: &[(&str, &str, &str)] = &[("columns", "sort", "TEXT")];
+        const EXTRA: &[(&str, &str, &str)] = &[("columns", "sort", "TEXT"), ("cards", "launch_model", "TEXT")];
         for (table, col, ty) in EXTRA {
             let has: bool = self
                 .conn
@@ -890,6 +894,7 @@ impl Store {
             notes_edited_by: None,
             notes_edited_at: None,
             model: None,
+            launch_model: n.launch_model.map(str::to_string),
             keep_running: false,
             idle_stopped_at: None,
             idle_kept: None,
@@ -898,12 +903,12 @@ impl Store {
         };
         self.conn
             .execute(
-                &format!("INSERT INTO cards ({CARD_INSERT_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,NULL,NULL,NULL,?21,NULL,0)"),
+                &format!("INSERT INTO cards ({CARD_INSERT_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,NULL,NULL,NULL,?21,NULL,0,?22)"),
                 params![
                     card.id, card.project_id, card.column_id, card.rank, card.title, card.agent_id, card.cwd,
                     card.branch, card.prompt, card.notes, None::<String>, card.due_at, card.agent_session_id,
                     card.status.as_str(), card.status_since, card.turn_started_at, card.last_activity_at,
-                    0i64, card.created_at, card.updated_at, n.title_source
+                    0i64, card.created_at, card.updated_at, n.title_source, card.launch_model
                 ],
             )
             .map_err(sql_err)?;
@@ -1813,6 +1818,7 @@ mod tests {
             branch: None,
             prompt: None,
             agent_session_id: None,
+            launch_model: None,
             title_source: title_source::USER,
         })
         .unwrap()
@@ -1896,6 +1902,33 @@ mod tests {
         assert_eq!(a.model, None);
         s.set_model(&a.id, Some("Opus 5.5")).unwrap();
         assert_eq!(s.get_card(&a.id).unwrap().model.as_deref(), Some("Opus 5.5"));
+        assert_eq!(a.launch_model, None);
+    }
+
+    #[test]
+    fn launch_model_is_stored() {
+        let (mut s, p, cols) = store_with_project();
+        let a = s
+            .create_card(NewCard {
+                project_id: &p.id,
+                column_id: &cols[0].id,
+                title: "a",
+                agent_id: "claude",
+                cwd: "/tmp",
+                branch: None,
+                prompt: None,
+                agent_session_id: None,
+                launch_model: Some("model-a"),
+                title_source: title_source::USER,
+            })
+            .unwrap();
+        assert_eq!(a.launch_model.as_deref(), Some("model-a"));
+        let back = s.get_card(&a.id).unwrap();
+        assert_eq!(back.launch_model.as_deref(), Some("model-a"));
+        // The agent's reported model is a separate field.
+        s.set_model(&a.id, Some("Model A")).unwrap();
+        let back = s.get_card(&a.id).unwrap();
+        assert_eq!((back.model.as_deref(), back.launch_model.as_deref()), (Some("Model A"), Some("model-a")));
     }
 
     #[test]

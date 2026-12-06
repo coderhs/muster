@@ -94,7 +94,7 @@ impl ClaudeCode {
         if let Some(d) = &spec.plugin_dir {
             args.extend(["--plugin-dir".into(), d.to_string_lossy().into_owned()]);
         }
-        args.extend(spec.extra_args.iter().cloned());
+        args.extend(spec.launch_args(self.model_flag())?);
         if let Some(p) = spec.prompt.as_ref().filter(|p| !p.trim().is_empty()) {
             // `--` so a prompt starting with "-" is never taken for an option.
             args.push("--".into());
@@ -140,6 +140,10 @@ impl AgentAdapter for ClaudeCode {
 
     fn installed(&self) -> bool {
         find_on_path(&self.program).is_some()
+    }
+
+    fn model_flag(&self) -> Option<&'static str> {
+        Some("--model")
     }
 
     fn new_session_id(&self) -> Option<String> {

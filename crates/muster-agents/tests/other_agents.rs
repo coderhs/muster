@@ -273,3 +273,64 @@ fn registry_has_all_agents() {
     assert_eq!(cmd.args[2..], ["--", "-v is broken"]);
     assert_eq!(p.resume(&LaunchSpec::new("c", "/w"), "x").unwrap().args, ["--session-id", "x"]);
 }
+
+#[test]
+fn model_flags_go_before_the_prompt() {
+    let r = AdapterRegistry::default();
+    let mut spec = LaunchSpec::new("c", "/w");
+    spec.model = Some("model-a".into());
+    spec.prompt = Some("hi".into());
+    spec.extra_args = vec!["--extra".into()];
+    // (agent, expected launch args, expected resume args with session "s1")
+    let cases: &[(&str, &[&str], &[&str])] = &[
+        (
+            "claude",
+            &["--model", "model-a", "--extra", "--", "hi"],
+            &["--resume", "s1", "--model", "model-a", "--extra", "--", "hi"],
+        ),
+        ("codex", &["-m", "model-a", "--extra", "--", "hi"], &["resume", "-m", "model-a", "--extra", "s1", "hi"]),
+        (
+            "cursor",
+            &["--model", "model-a", "--extra", "--", "hi"],
+            &["--resume", "s1", "--model", "model-a", "--extra", "--", "hi"],
+        ),
+        (
+            "antigravity",
+            &["--model", "model-a", "--extra", "-i", "hi"],
+            &["--conversation", "s1", "--model", "model-a", "--extra", "-i", "hi"],
+        ),
+        (
+            "gemini",
+            &["-m", "model-a", "--extra", "-i", "hi"],
+            &["--resume", "s1", "-m", "model-a", "--extra", "-i", "hi"],
+        ),
+        (
+            "qwen",
+            &["-m", "model-a", "--extra", "-i", "hi"],
+            &["--resume", "s1", "-m", "model-a", "--extra", "-i", "hi"],
+        ),
+        (
+            "pi",
+            &["--model", "model-a", "--extra", "--", "hi"],
+            &["--session-id", "s1", "--model", "model-a", "--extra", "--", "hi"],
+        ),
+    ];
+    for (id, launch, resume) in cases {
+        let a = r.get(id).unwrap();
+        assert!(a.model_flag().is_some(), "{id}");
+        assert_eq!(a.launch(&spec).unwrap().args, *launch, "{id}");
+        assert_eq!(a.resume(&spec, "s1").unwrap().args, *resume, "{id}");
+    }
+    // opencode 2's TUI has no model option.
+    let o = r.get("opencode").unwrap();
+    assert_eq!(o.model_flag(), None);
+    let e = o.launch(&spec).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::Unsupported);
+    assert!(e.to_string().contains("model"), "{e}");
+    // No model: nothing added, for every agent.
+    spec.model = None;
+    for id in ["claude", "codex", "opencode", "gemini", "qwen", "pi", "cursor", "antigravity"] {
+        let args = r.get(id).unwrap().launch(&spec).unwrap().args;
+        assert!(!args.iter().any(|a| a == "model-a" || a == "-m" || a == "--model"), "{id}: {args:?}");
+    }
+}

@@ -74,6 +74,8 @@ export interface Card {
   notesEditedAt?: number | null;
   /** Short name of the model the agent last reported ("Opus 5.5", "gpt-5.5"). */
   model?: string | null;
+  /** Model id the agent is started with (`--model`), chosen at create or spawn; absent = its default. */
+  launchModel?: string | null;
   /** The user exempted this card from being stopped when idle. */
   keepRunning?: boolean;
   /** When Muster stopped the session for being idle; cleared when it starts again. */
@@ -343,6 +345,8 @@ export interface Methods {
       start?: boolean;
       worktree?: { branch: string };
       resumeSessionId?: string;
+      /** Model id for the agent's model option; refused by agents without one. */
+      model?: string;
     },
     { card: Card },
   ];
@@ -406,7 +410,7 @@ export interface Methods {
   "message.cancel": [{ id: Id }, Record<string, never>];
   "card.handoff": [{ id: Id; agentId?: string }, { card: Card }];
   "card.spawn": [
-    { id: Id; prompt: string; agentId?: string; title?: string; worktree?: { branch: string } },
+    { id: Id; prompt: string; agentId?: string; title?: string; worktree?: { branch: string }; model?: string },
     { card: Card },
   ];
   "card.aiRename": [{ id: Id }, { card: Card }];

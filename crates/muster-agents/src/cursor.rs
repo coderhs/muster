@@ -166,7 +166,7 @@ impl Cursor {
         if let Some(sid) = session {
             args.extend(["--resume".into(), sid.to_string()]);
         }
-        args.extend(spec.extra_args.iter().cloned());
+        args.extend(spec.launch_args(self.model_flag())?);
         if let Some(p) = spec.prompt.as_ref().filter(|p| !p.trim().is_empty()) {
             args.push("--".into());
             args.push(p.clone());
@@ -204,6 +204,11 @@ impl AgentAdapter for Cursor {
 
     fn installed(&self) -> bool {
         find_on_path(&self.program).is_some()
+    }
+
+    /// `cursor-agent --model <model>` (from `--help`).
+    fn model_flag(&self) -> Option<&'static str> {
+        Some("--model")
     }
 
     fn launch(&self, spec: &LaunchSpec) -> io::Result<CommandSpec> {

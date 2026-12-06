@@ -481,3 +481,72 @@ async fn raw_input_reaches_the_program_unchanged() {
     // Through the client the echo would be an empty line and then `X`.
     c.wait_output("^[[13;5uX").await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_chosen_model_reaches_the_agent_command() {
+    let mut env = Env::new();
+    install(&env, "gemini", FAKE_TERMINAL_AGENT);
+    let port = env.start_daemon();
+    let mut c = Client::connect(port, &env.home).await;
+    let (pid, col) = project(&mut c, &env).await;
+
+    // Agents without a model option, and malformed ids, are refused before a card exists.
+    for (agent, model) in [("grok", "model-a"), ("opencode", "model-a"), ("shell", "model-a"), ("gemini", "-x")] {
+        let e = c
+            .call("card.create", json!({"projectId": pid, "columnId": col, "agentId": agent, "model": model}))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, muster_proto::ErrorCode::Invalid, "{agent} {model}");
+    }
+    let e = c
+        .call("card.create", json!({"projectId": pid, "columnId": col, "agentId": "opencode", "model": "model-a"}))
+        .await
+        .unwrap_err();
+    assert!(e.msg.contains("use the pi agent"), "{}", e.msg);
+    let e = c
+        .call("card.create", json!({"projectId": pid, "columnId": col, "agentId": "grok", "model": "model-a"}))
+        .await
+        .unwrap_err();
+    assert!(e.msg.contains("no option to choose a model"), "{}", e.msg);
+    assert!(c.call("board.get", json!({"projectId": pid})).await.unwrap()["cards"].as_array().unwrap().is_empty());
+
+    let card = c
+        .call(
+            "card.create",
+            json!({"projectId": pid, "columnId": col, "agentId": "gemini", "model": " model-a ", "start": true}),
+        )
+        .await
+        .unwrap()["card"]
+        .clone();
+    let id = card["id"].as_str().unwrap().to_string();
+    assert_eq!(card["launchModel"], "model-a");
+    c.attach(&id, 160, 30).await;
+    c.wait_output("-m model-a").await;
+    let summary = c.call("context.read", json!({"cardId": id, "kind": "summary"})).await.unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(summary.contains("model: model-a (chosen at start)\n"), "{summary}");
+
+    // No model: the agent's own default, nothing added.
+    let plain = start(&mut c, &pid, &col, "gemini").await;
+    assert!(plain.get("launchModel").is_none());
+    let plain_summary = c.call("context.read", json!({"cardId": plain["id"], "kind": "summary"})).await.unwrap()
+        ["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!plain_summary.contains("model:"), "{plain_summary}");
+
+    // Spawn takes a model too, and does not inherit the parent's.
+    let e = c
+        .call("card.spawn", json!({"id": id, "prompt": "a task", "agentId": "opencode", "model": "model-b"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, muster_proto::ErrorCode::Invalid);
+    let child =
+        c.call("card.spawn", json!({"id": id, "prompt": "a task", "model": "model-b"})).await.unwrap()["card"].clone();
+    assert_eq!(child["launchModel"], "model-b");
+    let child2 = c.call("card.spawn", json!({"id": id, "prompt": "another task"})).await.unwrap()["card"].clone();
+    assert!(child2.get("launchModel").is_none());
+}

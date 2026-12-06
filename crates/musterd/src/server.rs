@@ -521,6 +521,7 @@ async fn handle(ctx: &mut Ctx, req_id: u64, m: Method) -> Result<Reply> {
             if col.project_id != project.id {
                 return Err(invalid("column is not in that project"));
             }
+            let model = st.agents.check_model(&p.agent_id, p.model.as_deref())?;
             let resume = p.resume_session_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
             if let Some(sid) = resume {
                 if sid.len() > 128 || !sid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -562,6 +563,7 @@ async fn handle(ctx: &mut Ctx, req_id: u64, m: Method) -> Result<Reply> {
                 branch: branch.as_deref(),
                 prompt: p.prompt.as_deref(),
                 agent_session_id: resume,
+                launch_model: model.as_deref(),
                 title_source: source,
             })?;
             let card = if p.start {
@@ -985,8 +987,13 @@ pub(crate) async fn start_card(st: &Arc<State>, card: Card) -> Result<Card> {
             (Some(argv), sid)
         }
         None => (
-            agents::launch_command(&card.agent_id, card.prompt.as_deref(), card.agent_session_id.as_deref())
-                .map_err(invalid)?,
+            agents::launch_command(
+                &card.agent_id,
+                card.prompt.as_deref(),
+                card.agent_session_id.as_deref(),
+                card.launch_model.as_deref(),
+            )
+            .map_err(invalid)?,
             card.agent_session_id.clone(),
         ),
     };

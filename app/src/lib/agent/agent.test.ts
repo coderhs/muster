@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { ChatMessage } from "../protocol/types";
-import { composeInput, contextPercent, failedExitLine, level, mergeChat, reasonLabel, resetLabel, tokens } from "./agent";
+import { composeInput, contextPercent, failedExitLine, level, mergeChat, modelInfo, reasonLabel, resetLabel, tokens } from "./agent";
 
 const msg = (id: string, text = id): ChatMessage => ({ id, role: "assistant", parts: [{ type: "text", text }] });
 
 describe("agent helpers", () => {
+  it("shows the reported model, else the one chosen at start", () => {
+    expect(modelInfo({})).toBeNull();
+    expect(modelInfo({ model: null, launchModel: "" })).toBeNull();
+    expect(modelInfo({ launchModel: "model-a" })).toEqual({ label: "model-a", title: "Model: model-a (chosen at start)" });
+    expect(modelInfo({ model: "Model A" })).toEqual({ label: "Model A", title: "Model: Model A" });
+    expect(modelInfo({ model: "Model A", launchModel: "model-a" })).toEqual({
+      label: "Model A",
+      title: "Model: Model A (started with model-a)",
+    });
+    expect(modelInfo({ model: "model-a", launchModel: "model-a" })?.title).toBe("Model: model-a");
+  });
+
   it("merges chat pages and live appends, replacing by id", () => {
     let m = mergeChat([], [msg("3"), msg("4")], "append");
     m = mergeChat(m, [msg("1"), msg("2")], "prepend");

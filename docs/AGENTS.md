@@ -405,6 +405,13 @@ turn completed. Two runs: `opencode run` once, plus read-only `opencode api` que
   printed nothing within 6 s, so the event stream is not used.
 - Permissions (`GET/POST /api/session/<id>/permission[/<rid>/reply]`) and plugins `[docs]`
   only, not wired.
+- **No model option in the TUI `[run]`**: `opencode -m <id>` and `opencode --model <id>`
+  exit with "Unrecognized flag: --model in command opencode". Only `opencode run` and
+  `opencode mini` take `-m`, so Muster refuses a card model for opencode.
+- **Card environment `[seen]`**: the TUI process has the card's `MUSTER_*` variables; the
+  shared `opencode serve --service` process (started earlier, from elsewhere) has none.
+  If tools run in the service, as its architecture suggests, `$MUSTER_CLI` and the card
+  token are not set in opencode's shell commands. Not confirmed with a tool run.
 
 ## Gemini CLI (0.46.0) and Antigravity (`agy` 1.2.2)
 

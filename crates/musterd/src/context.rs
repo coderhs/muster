@@ -53,6 +53,18 @@ pub fn list(st: &State, card_id: &str) -> Result<Vec<Card>> {
     Ok(cards)
 }
 
+/// The card's model in words: the one the agent reports, and the one it was started
+/// with when that differs (`Opus 5.5 (started with claude-opus-5-5)`). `None` when
+/// neither is known.
+pub fn model_line(card: &Card) -> Option<String> {
+    match (card.model.as_deref(), card.launch_model.as_deref()) {
+        (Some(r), Some(l)) if r != l => Some(format!("{r} (started with {l})")),
+        (Some(r), _) => Some(r.to_string()),
+        (None, Some(l)) => Some(format!("{l} (chosen at start)")),
+        (None, None) => None,
+    }
+}
+
 fn cap(mut s: String) -> String {
     if s.len() > MAX_TEXT {
         let mut start = s.len() - MAX_TEXT;
@@ -169,6 +181,9 @@ pub async fn read(st: &Arc<State>, p: &ContextReadParams) -> Result<String> {
             );
             if let Some(b) = &card.branch {
                 s.push_str(&format!("branch: {b}\n"));
+            }
+            if let Some(m) = model_line(&card) {
+                s.push_str(&format!("model: {m}\n"));
             }
             if let Some(p) = &card.prompt {
                 s.push_str(&format!("initial prompt: {p}\n"));
@@ -452,6 +467,7 @@ pub async fn handoff(st: &Arc<State>, p: &CardHandoffParams) -> Result<Card> {
         branch: orig.branch.as_deref(),
         prompt: Some(&prompt),
         agent_session_id: None,
+        launch_model: None,
         title_source: title_source::AGENT,
     })?;
     add_link(st, &orig.id, &card.id)?;
@@ -480,9 +496,11 @@ pub fn spawn_prompt(parent_id: &str, parent_title: &str, task: &str) -> String {
     format!(
         "[Muster task from card {parent_id} \"{title}\"]\n\n{task}\n\n---\n\
          Card {parent_id} started you for the task above and is waiting for your result. \
-         When you are done, or if you are blocked, report back with \
-         `$MUSTER_CLI send {parent_id} \"<result>\"` (it reaches that agent between its turns). \
-         Keep the message short (8000 characters at most); put details in your notes with \
+         When you are done, or if you are blocked, report back by running this shell command \
+         with your shell tool: `$MUSTER_CLI send {parent_id} \"<result>\"` (it reaches that agent \
+         between its turns). Run it yourself: writing the command in your reply sends nothing, \
+         and nobody else will run it for you. \
+         Keep the message short (8000 characters at most); put details in your notes by running \
          `$MUSTER_CLI notes set \"...\"` and say so in the message. \
          `$MUSTER_CLI context read {parent_id} --summary` shows the parent's context if you need it."
     )
@@ -507,6 +525,7 @@ pub async fn spawn(st: &Arc<State>, p: &CardSpawnParams) -> Result<Card> {
     if muster_core::agents::find(&agent_id).is_none() {
         return Err(err(ErrorCode::Invalid, format!("unknown agent {agent_id}")));
     }
+    let model = st.agents.check_model(&agent_id, p.model.as_deref())?;
     take_start_slot(&p.id)?;
     let (cwd, branch) = match &p.worktree {
         Some(w) => {
@@ -533,6 +552,7 @@ pub async fn spawn(st: &Arc<State>, p: &CardSpawnParams) -> Result<Card> {
         branch: branch.as_deref(),
         prompt: Some(&prompt),
         agent_session_id: None,
+        launch_model: model.as_deref(),
         title_source: source,
     })?;
     add_link(st, &parent.id, &card.id)?;
@@ -604,9 +624,11 @@ pub fn write_guidance(home: &Path, cli: &Path) -> std::io::Result<Guidance> {
              - `$MUSTER_CLI card move --me <column>`: move your card, e.g. to `Done`.\n\
              - `$MUSTER_CLI send <card> \"text\"`: message another card. It is typed into that agent's \
              session when it is between turns; until then it waits.\n\
-             - `$MUSTER_CLI spawn \"task\" [--agent claude|cursor|codex|opencode|gemini|qwen|pi] [--title T] \
-             [--worktree BRANCH]`: start a new card, linked to yours, that works on the task with that \
-             agent (default: yours) and reports back to you with `send` when it is done. Without \
+             - `$MUSTER_CLI spawn \"task\" [--agent claude|cursor|codex|opencode|gemini|qwen|pi] [--model ID] \
+             [--title T] [--worktree BRANCH]`: start a new card, linked to yours, that works on the task with that \
+             agent (default: yours) and reports back to you with `send` when it is done. `--model` picks the \
+             agent's model (default: that agent's own default; opencode does not take it, so for a chosen \
+             OpenRouter model use `--agent pi --model openrouter/<model>`). Without \
              `--worktree` it works in your folder, so give it work that does not touch the files you \
              are editing, or give it its own branch. Its result arrives as a message after your turn \
              ends, so end your turn while you wait. At most 3 new cards (spawns and handoffs) per \
@@ -622,7 +644,15 @@ pub fn write_guidance(home: &Path, cli: &Path) -> std::io::Result<Guidance> {
 
 #[cfg(test)]
 mod tests {
-    use super::{delivery_bytes, iso_minute, sanitize, strip_ansi};
+    use super::{delivery_bytes, iso_minute, sanitize, spawn_prompt, strip_ansi};
+
+    #[test]
+    fn spawn_prompt_says_to_run_the_report() {
+        let p = spawn_prompt("p1", "Parent \"one\"", "do the thing");
+        assert!(p.starts_with("[Muster task from card p1 \"Parent 'one'\"]\n\ndo the thing\n"), "{p}");
+        assert!(p.contains("`$MUSTER_CLI send p1 \"<result>\"`"), "{p}");
+        assert!(p.contains("writing the command in your reply sends nothing"), "{p}");
+    }
 
     #[test]
     fn minute_stamps() {

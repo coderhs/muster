@@ -65,7 +65,7 @@ impl Codex {
             args.push("-c".into());
             args.push(format!("developer_instructions={}", toml_string(text.trim())));
         }
-        args.extend(spec.extra_args.iter().cloned());
+        args.extend(spec.launch_args(self.model_flag())?);
         Ok(args)
     }
 
@@ -163,6 +163,10 @@ impl AgentAdapter for Codex {
 
     fn installed(&self) -> bool {
         find_on_path(&self.program).is_some()
+    }
+
+    fn model_flag(&self) -> Option<&'static str> {
+        Some("-m")
     }
 
     fn launch(&self, spec: &LaunchSpec) -> io::Result<CommandSpec> {

@@ -347,6 +347,10 @@ pub struct Card {
     /// Absent until the agent reports one; kept after the session ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The model id the card's agent is started with (`--model`/`-m`), chosen when the
+    /// card was created or spawned. Absent: the agent's own default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_model: Option<String>,
     /// The user exempted this card from being stopped when idle.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_running: bool,
@@ -1339,6 +1343,10 @@ pub struct CardCreateParams {
     /// instead of opening a new session; `prompt` is then not sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_session_id: Option<String>,
+    /// Model id passed to the agent's model option; absent keeps the agent's default.
+    /// Refused for agents without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// For the optional fields, an absent key leaves the value unchanged and an
@@ -1690,6 +1698,10 @@ pub struct CardSpawnParams {
     /// Run in a new worktree of the project on this branch instead of the parent's folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeSpec>,
+    /// Model id for the new card's agent (see [`CardCreateParams::model`]). Not inherited
+    /// from the parent: absent keeps the agent's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2174,10 +2186,13 @@ mod tests {
                 assert_eq!(p.agent_id, "shell");
                 assert!(!p.start);
                 assert_eq!(p.worktree.as_ref().unwrap().branch, "x");
+                assert_eq!(p.model, None);
             }
             _ => panic!(),
         }
         assert_eq!(m.to_frame(7).m, "card.create");
+        let spawn = Method::parse("card.spawn", json!({"id": "a", "prompt": "t", "model": "m-1"})).unwrap();
+        assert!(matches!(spawn, Method::CardSpawn(p) if p.model.as_deref() == Some("m-1")));
         assert_eq!(Method::parse("project.list", Value::Null).unwrap(), Method::ProjectList(Empty {}));
         assert_eq!(Method::parse("nope", json!({})).unwrap_err().code, ErrorCode::NotFound);
         assert_eq!(Method::parse("card.start", json!({})).unwrap_err().code, ErrorCode::Invalid);
@@ -2239,6 +2254,7 @@ mod tests {
             notes_edited_by: None,
             notes_edited_at: None,
             model: None,
+            launch_model: None,
             keep_running: false,
             idle_stopped_at: None,
             idle_kept: None,
@@ -2249,6 +2265,9 @@ mod tests {
         assert_eq!(v["status"], "needs_you");
         assert_eq!(v["hasSession"], true);
         assert!(v.get("branch").is_none());
+        assert!(v.get("launchModel").is_none());
+        let with_model = Card { launch_model: Some("m-1".into()), ..card.clone() };
+        assert_eq!(serde_json::to_value(&with_model).unwrap()["launchModel"], "m-1");
         let s: ServerFrame = serde_json::from_value(json!({"t":"res","id":1,"ok":true,"r":{}})).unwrap();
         assert!(matches!(s, ServerFrame::Response(_)));
         let s: ServerFrame = serde_json::from_value(json!({"t":"ev","m":"session.exit","p":{"cardId":"c"}})).unwrap();

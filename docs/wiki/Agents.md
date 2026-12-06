@@ -17,6 +17,7 @@ exposes.
 | Context meter | yes | yes | tokens | tokens | no | no | no | no | – |
 | Usage limits | yes | from its log | no | no | no | no | no | no | – |
 | Model on the card | yes | yes | yes | yes | no | no | no | no | – |
+| Choose the model (`--model`) | yes | yes | yes | **no** | yes | yes | yes | yes | – |
 | Signed-in check | yes | yes | yes | yes | yes | no | no | no | – |
 
 How well each row has been confirmed against the real tool is recorded in
@@ -53,6 +54,34 @@ are partly built from their documentation.
 - **Qwen Code, Pi**: started with a session id Muster picks, so they resume (checked
   for Pi; Qwen Code is from its documentation); status comes from terminal activity.
 - **Shell**: a plain terminal card, optionally running a command.
+
+## Choosing a model
+
+`muster card new ... --model ID` and `muster spawn ... --model ID` start the card's
+agent with that model instead of its default. Muster passes the id unchanged to the
+agent's own option, so use the id the agent itself accepts:
+
+| Agent | Option | Example id |
+|---|---|---|
+| Claude Code | `--model` | `claude-opus-5-5`, or an alias such as `opus` |
+| Codex | `-m` | `gpt-5.5` |
+| Cursor | `--model` | `sonnet-4-thinking` (`cursor-agent --list-models`) |
+| Gemini, Qwen Code | `-m` | the model name |
+| Antigravity | `--model` | `agy models` lists them |
+| Pi | `--model` | `openrouter/qwen/qwen3-coder` (`provider/id`) |
+| GitHub Copilot | `--model` | from GitHub's documentation, not checked |
+
+Without `--model` the agent uses its own default, and a spawned card does not take its
+parent's model. The card shows the chosen model until the agent reports the one it is
+running, and `muster context list` and `context read --summary` include it.
+
+**opencode is not supported.** opencode 2's full-screen interface, the one Muster
+starts, has no model option (`opencode -m` fails with "Unrecognized flag"); only
+`opencode run` and `opencode mini` take one. Muster refuses `--model` for opencode
+cards with a clear error, and an opencode card uses the model opencode would pick
+itself (the last one used). To run an OpenRouter model of your choice, use **Pi**,
+which reaches the same OpenRouter models: `--agent pi --model openrouter/<model>`.
+Grok and the shell refuse `--model` too.
 
 ## Sign-in check
 

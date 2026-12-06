@@ -69,21 +69,21 @@ impl Opencode {
         self.api(format!("/api/session/{session_id}/permission"))
     }
 
-    fn command(&self, spec: &LaunchSpec, session: Option<&str>) -> CommandSpec {
+    fn command(&self, spec: &LaunchSpec, session: Option<&str>) -> io::Result<CommandSpec> {
         let mut args = Vec::new();
         if let Some(s) = session {
             args.extend(["--session".into(), s.to_string()]);
         }
-        args.extend(spec.extra_args.iter().cloned());
+        args.extend(spec.launch_args(self.model_flag())?);
         if let Some(p) = spec.prompt.as_ref().filter(|p| !p.trim().is_empty()) {
             args.extend(["--prompt".into(), p.clone()]);
         }
-        CommandSpec {
+        Ok(CommandSpec {
             program: spec.program.clone().unwrap_or_else(|| self.program.clone()),
             args,
             env: Vec::new(),
             cwd: spec.cwd.clone(),
-        }
+        })
     }
 }
 
@@ -118,12 +118,15 @@ impl AgentAdapter for Opencode {
         Some(format!("ses_muster{}", u.replace('-', "")))
     }
 
+    // No model flag: opencode 2's TUI refuses `-m`/`--model` ("Unrecognized flag"); only
+    // `opencode run` and `opencode mini` take one.
+
     fn launch(&self, spec: &LaunchSpec) -> io::Result<CommandSpec> {
-        Ok(self.command(spec, spec.session_id.as_deref()))
+        self.command(spec, spec.session_id.as_deref())
     }
 
     fn resume(&self, spec: &LaunchSpec, session_id: &str) -> io::Result<CommandSpec> {
-        Ok(self.command(spec, Some(session_id)))
+        self.command(spec, Some(session_id))
     }
 
     fn transcript_path(&self, _session_id: &str, _cwd: &Path) -> Option<std::path::PathBuf> {

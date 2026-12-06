@@ -20,6 +20,19 @@ export function reasonLabel(r: string | null | undefined, exitCode?: number | nu
   return REASON_LABEL[r as NeedsYouReason] ?? r.replace(/_/g, " ");
 }
 
+/**
+ * The model to show for a card: the one the agent reports, else the one it was started
+ * with. The title names both when they differ. `null` when neither is known.
+ */
+export function modelInfo(c: { model?: string | null; launchModel?: string | null }): { label: string; title: string } | null {
+  const reported = c.model || null;
+  const chosen = c.launchModel || null;
+  if (reported && chosen && reported !== chosen) return { label: reported, title: `Model: ${reported} (started with ${chosen})` };
+  if (reported) return { label: reported, title: `Model: ${reported}` };
+  if (chosen) return { label: chosen, title: `Model: ${chosen} (chosen at start)` };
+  return null;
+}
+
 /** One line for a failed session: its exit code and the last thing it printed. */
 export function failedExitLine(f: { code: number; output: string }, max = 140): string {
   const last = f.output.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";

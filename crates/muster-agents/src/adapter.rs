@@ -53,6 +53,9 @@ pub struct LaunchSpec {
     pub hooks: Option<HookConfig>,
     /// Extra arguments the user configured for this agent, placed before the prompt.
     pub extra_args: Vec<String>,
+    /// Model to run instead of the agent's default, passed with
+    /// [`AgentAdapter::model_flag`]. `None` keeps the agent's own default.
+    pub model: Option<String>,
     /// Override for the agent executable (default: found on `PATH` by name).
     pub program: Option<String>,
     /// Markdown with standing instructions for the agent (e.g. how to use the `muster`
@@ -78,11 +81,27 @@ impl LaunchSpec {
             prompt: None,
             hooks: None,
             extra_args: Vec::new(),
+            model: None,
             program: None,
             instructions: None,
             plugin_dir: None,
             hook_secret: None,
         }
+    }
+
+    /// The model option (`[flag, model]`, when a model is set) followed by
+    /// [`extra_args`](Self::extra_args): what adapters put before the prompt. Fails when a
+    /// model is set and the agent has no model flag.
+    pub fn launch_args(&self, model_flag: Option<&str>) -> io::Result<Vec<String>> {
+        let mut args = Vec::new();
+        if let Some(m) = self.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+            let flag = model_flag.ok_or_else(|| {
+                io::Error::new(io::ErrorKind::Unsupported, "this agent has no option to choose a model")
+            })?;
+            args.extend([flag.to_string(), m.to_string()]);
+        }
+        args.extend(self.extra_args.iter().cloned());
+        Ok(args)
     }
 }
 
@@ -140,6 +159,12 @@ pub trait AgentAdapter: Send + Sync {
 
     /// Is the CLI installed (found on PATH or at the configured program path)?
     fn installed(&self) -> bool;
+
+    /// The option that chooses the model (`--model`, `-m`), if the CLI has one. Muster
+    /// passes it with the card's model before the user's extra arguments.
+    fn model_flag(&self) -> Option<&'static str> {
+        None
+    }
 
     /// A fresh session id in the format the agent accepts, if it accepts one.
     fn new_session_id(&self) -> Option<String> {

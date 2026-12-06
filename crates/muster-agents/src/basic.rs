@@ -61,17 +61,17 @@ impl Default for Pi {
     }
 }
 
-fn cmd(program: &str, spec: &LaunchSpec, mut args: Vec<String>) -> CommandSpec {
-    args.extend(spec.extra_args.iter().cloned());
+fn cmd(program: &str, model_flag: Option<&str>, spec: &LaunchSpec, mut args: Vec<String>) -> io::Result<CommandSpec> {
+    args.extend(spec.launch_args(model_flag)?);
     if let Some(p) = spec.prompt.as_ref().filter(|p| !p.trim().is_empty()) {
         args.extend(["-i".into(), p.clone()]);
     }
-    CommandSpec {
+    Ok(CommandSpec {
         program: spec.program.clone().unwrap_or_else(|| program.to_string()),
         args,
         env: Vec::new(),
         cwd: spec.cwd.clone(),
-    }
+    })
 }
 
 fn caps(preset: bool) -> Capabilities {
@@ -96,6 +96,9 @@ impl AgentAdapter for Gemini {
     fn installed(&self) -> bool {
         find_on_path(&self.program).is_some()
     }
+    fn model_flag(&self) -> Option<&'static str> {
+        Some("-m")
+    }
     fn new_session_id(&self) -> Option<String> {
         crate::claude::uuid_v4().ok()
     }
@@ -104,10 +107,10 @@ impl AgentAdapter for Gemini {
         if let Some(s) = &spec.session_id {
             a.extend(["--session-id".into(), s.clone()]);
         }
-        Ok(cmd(&self.program, spec, a))
+        cmd(&self.program, self.model_flag(), spec, a)
     }
     fn resume(&self, spec: &LaunchSpec, session_id: &str) -> io::Result<CommandSpec> {
-        Ok(cmd(&self.program, spec, vec!["--resume".into(), session_id.into()]))
+        cmd(&self.program, self.model_flag(), spec, vec!["--resume".into(), session_id.into()])
     }
 }
 
@@ -124,11 +127,15 @@ impl AgentAdapter for Antigravity {
     fn installed(&self) -> bool {
         find_on_path(&self.program).is_some()
     }
+    /// `agy --model <model>` (from `--help`).
+    fn model_flag(&self) -> Option<&'static str> {
+        Some("--model")
+    }
     fn launch(&self, spec: &LaunchSpec) -> io::Result<CommandSpec> {
-        Ok(cmd(&self.program, spec, Vec::new()))
+        cmd(&self.program, self.model_flag(), spec, Vec::new())
     }
     fn resume(&self, spec: &LaunchSpec, session_id: &str) -> io::Result<CommandSpec> {
-        Ok(cmd(&self.program, spec, vec!["--conversation".into(), session_id.into()]))
+        cmd(&self.program, self.model_flag(), spec, vec!["--conversation".into(), session_id.into()])
     }
 }
 
@@ -145,6 +152,9 @@ impl AgentAdapter for Qwen {
     fn installed(&self) -> bool {
         find_on_path(&self.program).is_some()
     }
+    fn model_flag(&self) -> Option<&'static str> {
+        Some("-m")
+    }
     fn new_session_id(&self) -> Option<String> {
         crate::claude::uuid_v4().ok()
     }
@@ -153,30 +163,30 @@ impl AgentAdapter for Qwen {
         if let Some(s) = &spec.session_id {
             a.extend(["--session-id".into(), s.clone()]);
         }
-        Ok(cmd(&self.program, spec, a))
+        cmd(&self.program, self.model_flag(), spec, a)
     }
     fn resume(&self, spec: &LaunchSpec, session_id: &str) -> io::Result<CommandSpec> {
-        Ok(cmd(&self.program, spec, vec!["--resume".into(), session_id.into()]))
+        cmd(&self.program, self.model_flag(), spec, vec!["--resume".into(), session_id.into()])
     }
 }
 
 impl Pi {
-    fn command(&self, spec: &LaunchSpec, session_id: Option<&str>) -> CommandSpec {
+    fn command(&self, spec: &LaunchSpec, session_id: Option<&str>) -> io::Result<CommandSpec> {
         let mut args = Vec::new();
         if let Some(s) = session_id {
             args.extend(["--session-id".into(), s.to_string()]);
         }
-        args.extend(spec.extra_args.iter().cloned());
+        args.extend(spec.launch_args(self.model_flag())?);
         if let Some(p) = spec.prompt.as_ref().filter(|p| !p.trim().is_empty()) {
             // `--` so a prompt starting with `-` or `@` is read as a message.
             args.extend(["--".into(), p.clone()]);
         }
-        CommandSpec {
+        Ok(CommandSpec {
             program: spec.program.clone().unwrap_or_else(|| self.program.clone()),
             args,
             env: Vec::new(),
             cwd: spec.cwd.clone(),
-        }
+        })
     }
 }
 
@@ -193,13 +203,16 @@ impl AgentAdapter for Pi {
     fn installed(&self) -> bool {
         find_on_path(&self.program).is_some()
     }
+    fn model_flag(&self) -> Option<&'static str> {
+        Some("--model")
+    }
     fn new_session_id(&self) -> Option<String> {
         crate::claude::uuid_v4().ok()
     }
     fn launch(&self, spec: &LaunchSpec) -> io::Result<CommandSpec> {
-        Ok(self.command(spec, spec.session_id.as_deref()))
+        self.command(spec, spec.session_id.as_deref())
     }
     fn resume(&self, spec: &LaunchSpec, session_id: &str) -> io::Result<CommandSpec> {
-        Ok(self.command(spec, Some(session_id)))
+        self.command(spec, Some(session_id))
     }
 }

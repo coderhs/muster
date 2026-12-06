@@ -333,6 +333,34 @@ impl Agents {
         (u.primary(), u.all())
     }
 
+    /// The model a new card asks for, checked: `None` when absent or blank, an error when
+    /// the id is malformed or the agent has no option to choose a model.
+    pub fn check_model(&self, agent_id: &str, model: Option<&str>) -> Result<Option<String>> {
+        let Some(m) = model.filter(|m| !m.trim().is_empty()) else { return Ok(None) };
+        let m = muster_core::agents::check_model(m).map_err(|e| err(ErrorCode::Invalid, e))?;
+        // Adapters declare their own flag; the rest use the plain command table's.
+        let flag = match self.adapter(agent_id) {
+            Some(a) => a.model_flag(),
+            None => muster_core::agents::find(agent_id).and_then(|a| a.model_flag),
+        };
+        if agent_id == "opencode" {
+            return Err(err(
+                ErrorCode::Invalid,
+                "opencode cannot be started with a chosen model (its full-screen interface has no model \
+                 option); leave out the model, or use the pi agent with an OpenRouter model \
+                 (--agent pi --model openrouter/<model>)",
+            ));
+        }
+        if flag.is_none() {
+            let label = muster_core::agents::find(agent_id).map(|a| a.label).unwrap_or(agent_id);
+            return Err(err(
+                ErrorCode::Invalid,
+                format!("{label} has no option to choose a model; leave out the model to use its default"),
+            ));
+        }
+        Ok(Some(m))
+    }
+
     /// Builds the launch (or resume, when the card has an `agentSessionId`) command for
     /// agents the registry knows. Returns `(argv, env, session id to store)`, or `None` for
     /// agents handled by the simple command table.
@@ -340,6 +368,7 @@ impl Agents {
         let Some(adapter) = self.adapter(&card.agent_id) else { return Ok(None) };
         let mut spec = LaunchSpec::new(card.id.clone(), card.cwd.clone());
         spec.hooks = self.hooks.clone();
+        spec.model = card.launch_model.clone();
         // Hooks are accepted only with this launch's secret, so nothing else on the
         // machine can post status for the card.
         if let (Some(receiver), true) = (&self.receiver, self.hooked(card)) {

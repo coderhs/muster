@@ -251,7 +251,9 @@ Also shown:
   only gets those from Anthropic's usage service, which Muster does not call. Collapse
   the panel to keep just the fullest window of each agent in its header.
 - **Model**: each card and tracker row shows the model its agent last reported, e.g.
-  "Opus 5.5" or "gpt-5.5". Gemini and Antigravity do not report one.
+  "Opus 5.5" or "gpt-5.5". Gemini and Antigravity do not report one. A card started
+  with `--model` shows that model until the agent reports its own (opencode cannot be
+  started with a chosen model; see [Agents](Agents.md#choosing-a-model)).
 - **Memory and CPU**: per session and in total. Sampling runs only while something is
   displaying it.
 

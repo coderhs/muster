@@ -967,12 +967,13 @@ const handlers = {
     broadcast("link.changed", { link: { a: x, b: y }, linked: true });
     return { card: c };
   },
-  "card.spawn": ({ id: cid, prompt, agentId, title, worktree }) => {
+  "card.spawn": ({ id: cid, prompt, agentId, title, worktree, model }) => {
     const src = getCard(cid);
     need(prompt?.trim(), "invalid", "the task is empty");
     const branch = worktree?.branch ?? src.branch;
     const cwd = worktree ? `${src.cwd}-${worktree.branch.replaceAll("/", "-")}` : src.cwd;
     const c = makeCard({ projectId: src.projectId, columnId: src.columnId, title: title || prompt.trim().split("\n")[0].slice(0, 60), agentId: agentId ?? src.agentId, cwd, branch, prompt: `[Muster task from card ${src.id}]\n\n${prompt}` });
+    if (model?.trim()) c.launchModel = model.trim();
     startSession(c, false);
     cardEvent(c);
     links.add(linkKey(src.id, c.id));
@@ -1080,7 +1081,7 @@ const handlers = {
     broadcast("column.changed", { removedId: cid, projectId: col.projectId });
     return {};
   },
-  "card.create": ({ projectId, columnId, title, agentId, cwd, prompt, start, worktree }) => {
+  "card.create": ({ projectId, columnId, title, agentId, cwd, prompt, start, worktree, model }) => {
     const p = projects.get(projectId);
     need(p, "not_found", "project not found");
     const col = columns.get(columnId);
@@ -1093,6 +1094,7 @@ const handlers = {
       cwd = `${p.path}-worktrees/${branch.replace(/\//g, "-")}`;
     }
     const card = makeCard({ projectId, columnId, title, agentId, cwd, prompt, branch });
+    if (model?.trim()) card.launchModel = model.trim();
     if (worktree) worktreeCards.add(card.id);
     if (start) startSession(card, false);
     cardEvent(card);
