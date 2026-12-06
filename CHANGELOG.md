@@ -2,6 +2,17 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## v0.1.10 (2026-12-06)
+
+### New
+
+- **Choose the agent's model.** `muster card new` and `muster spawn` take `--model <id>`, so a card or a subtask can run on a model other than the agent's default. Muster passes it to the agent's own model option: Claude Code, Cursor, Antigravity, Pi and Copilot get `--model`; Codex, Gemini CLI and Qwen Code get `-m`. The model shows on the card, in its details, in `muster context list` and in `muster context read --summary`. Without `--model`, nothing changes.
+- opencode, Grok and the shell have no model option and refuse `--model` with an error that says so. For a chosen OpenRouter model, use Pi instead: `--agent pi --model openrouter/<model>`.
+
+### Fixes
+
+- A spawned agent sometimes wrote the command to report back in its reply instead of running it, so the parent card never got the result. The instructions now say plainly to run it.
+
 ## v0.1.9 (2026-12-05)
 
 ### New
