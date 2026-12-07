@@ -2,6 +2,12 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## v0.1.11 (2026-12-07)
+
+### Fixes
+
+- Shift+Enter in a Pi card submitted the prompt. It now adds a new line, as in the other agents' cards.
+
 ## v0.1.10 (2026-12-06)
 
 ### New
