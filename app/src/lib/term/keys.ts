@@ -23,3 +23,9 @@ export function isCtrlEnter(ev: Mods): boolean {
 
 /** Ctrl+Enter in the "CSI u" key encoding: key 13 (Enter), modifier 5 (Ctrl). */
 export const CTRL_ENTER = "\x1b[13;5u";
+
+/**
+ * Shift+Enter in the same encoding (modifier 2), for a program that does not take the
+ * usual ESC CR as a newline: Pi reads that as Alt+Enter, which submits the prompt.
+ */
+export const SHIFT_ENTER = "\x1b[13;2u";

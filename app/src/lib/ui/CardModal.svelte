@@ -175,6 +175,8 @@
         copyText: (text) => void copyText(text, "Copied"),
         // Claude Code binds Ctrl+Enter to "send now".
         extendedCtrlEnter: card.agentId === "claude",
+        // Pi reads ESC CR as Alt+Enter, which submits.
+        extendedShiftEnter: card.agentId === "pi",
         openUrl: (url) => void app.platform.openUrl(url).catch((e) => app.toast(`Could not open the link: ${e instanceof Error ? e.message : e}`)),
         openFile: (ref) => (app.fileView = { cardId, ...ref }),
       });

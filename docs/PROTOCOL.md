@@ -673,7 +673,8 @@ hidden folder on the way; anything else is `invalid`.
 client, which reads it as keys and re-encodes them for the program. A key the program's
 terminal type cannot express is then delivered as its plain equivalent: Ctrl+Enter sent
 as `ESC [ 13 ; 5 u` arrives as Enter. With `raw: true` the daemon hands the bytes to the
-program unchanged. The app uses it for Ctrl+Enter in Claude Code cards ("send now").
+program unchanged. The app uses it for Ctrl+Enter in Claude Code cards ("send now")
+and for Shift+Enter in Pi cards (new line).
 
 ## Round 11: renaming a card with AI
 

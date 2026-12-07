@@ -10,7 +10,7 @@ import "@xterm/xterm/css/xterm.css";
 import type { MusterClient } from "../protocol/client";
 import { errText } from "../protocol/client";
 import { getTermPrefs, onTermPrefs } from "./prefs";
-import { CTRL_ENTER, isCtrlEnter, isNewlineChord } from "./keys";
+import { CTRL_ENTER, SHIFT_ENTER, isCtrlEnter, isNewlineChord } from "./keys";
 import { isOpenChord, pathsForPaste, refsAround, webUrl, type Row } from "./links";
 import { findRefs, type FileRef } from "../ui/fileRef";
 import { touchScroll } from "./touchScroll";
@@ -78,6 +78,8 @@ export interface TermCallbacks {
    * a plain shell would print it as text.
    */
   extendedCtrlEnter?: boolean;
+  /** Send Shift+Enter in the extended key encoding instead of ESC CR. Same caution. */
+  extendedShiftEnter?: boolean;
   /** Text the user copied in the terminal (a drag in tmux, sent back as OSC 52). */
   copyText?: (text: string) => void;
   /** Paths of the files on the clipboard, when the host can tell. */
@@ -244,7 +246,10 @@ export function openTerminal(host: HTMLElement, client: MusterClient, cardId: st
       // Newline without submit, as agent CLIs expect it. The keypress that follows the
       // keydown must be refused too: xterm would otherwise send a plain Enter after
       // the newline, which submits the prompt.
-      if (ev.type === "keydown") send("\x1b\r");
+      if (ev.type === "keydown") {
+        if (cb.extendedShiftEnter) send(SHIFT_ENTER, true);
+        else send("\x1b\r");
+      }
       ev.preventDefault();
       return false;
     }
