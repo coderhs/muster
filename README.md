@@ -222,15 +222,18 @@ on a port on your local network, or behind your own proxy or tunnel. See
 
 ## Questions
 
-**Why not plain tmux?** Muster does run your sessions in tmux, and `tmux attach` still
-works. What it adds is knowing the state of each agent without looking: which ones are
-waiting for you, which finished, which are still working. You can answer from the board,
+**Why not plain tmux?** Muster does run your sessions in tmux, on its own socket:
+`tmux -L muster list-sessions` lists them, and you can
+[attach from your own terminal](docs/wiki/Sessions-and-tmux.md#useful-commands). What it
+adds is showing the state of your agents without opening each one, as far as each agent
+reports it (next question). With Claude Code you can also answer from the board. You can
 review the diff, and do the same from your phone.
 
-**How does it know an agent is waiting for me?** From the agent itself where it can tell:
-hooks for Claude Code and Cursor, the session log for Codex, the local API for opencode.
-For the others it goes by terminal activity. Claude Code has the deepest support: it is
-the one whose approvals and questions can be answered from the card. The
+**How does it know an agent is waiting for me?** Claude Code reports it through hooks, so
+approvals and questions show as Needs you and can be answered from the card. Cursor
+(hooks) and Codex (its session log) report running and done, but not approval prompts;
+a Cursor card shows Needs you only when Cursor is held up at startup. The other agents go
+by terminal activity: running while there is output, idle once it goes quiet. The
 [Agents](docs/wiki/Agents.md) page has a table of what works with each agent.
 
 **Does it change my agent's settings?** No. Claude Code is started with a settings file

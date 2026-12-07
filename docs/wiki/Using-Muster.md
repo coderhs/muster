@@ -49,7 +49,7 @@ prompt is not sent when resuming.
 |---|---|
 | Draft | Not started. |
 | Running | The agent is working on a turn. |
-| Needs you | The agent asked a question or wants an approval. |
+| Needs you | The agent asked a question or wants an approval. Claude Code reports this; [most other agents do not](Agents.md#summary). |
 | Done | The turn finished and you have not looked yet. |
 | Idle | Finished and seen. |
 | Exited | The session ended. If the agent exited with an error, the card shows the exit code and the last line it printed; inside the card, the end of its output with **Copy output**. |
@@ -264,7 +264,7 @@ Also shown:
   select in a terminal is copied either way.
 - Files: the editor that **Open in editor** uses, and whether the file viewer may show
   any file on the Mac (off by default: only the card's folder and project).
-- Quiet time before a hook-less agent is treated as waiting.
+- Quiet time before an agent without hooks is treated as idle.
 - Stopping sessions that have been idle (off by default; see below).
 - Per project: name, colour, worktree setup script.
 

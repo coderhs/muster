@@ -10,8 +10,8 @@ exposes.
 |---|---|---|---|---|---|---|---|---|---|
 | Start with a prompt | yes | yes | yes | yes | yes | yes | yes | yes | command |
 | Resume | yes | yes | yes | yes | yes | no | yes | yes | – |
-| Status from | hooks | its session log | hooks | its local API | terminal activity | terminal activity | terminal activity | terminal activity | terminal activity |
-| "Needs you" | yes | no | no | no | by quiet time | by quiet time | by quiet time | by quiet time | – |
+| Status from | hooks | its session log | hooks | terminal activity and its local API | terminal activity | terminal activity | terminal activity | terminal activity | terminal activity |
+| "Needs you" | yes | no | at startup only | no | no | no | no | no | – |
 | Answer approvals from the card | yes | no | no | no | no | no | no | no | – |
 | Chat view | yes | yes | text only | yes | no | no | no | no | – |
 | Context meter | yes | yes | tokens | tokens | no | no | no | no | – |
@@ -19,6 +19,12 @@ exposes.
 | Model on the card | yes | yes | yes | yes | no | no | no | no | – |
 | Choose the model (`--model`) | yes | yes | yes | **no** | yes | yes | yes | yes | – |
 | Signed-in check | yes | yes | yes | yes | yes | no | no | no | – |
+
+Cards whose status comes from terminal activity are Running while the terminal produces
+output and Idle once it has been quiet for a while. They do not show "Needs you" or
+"Done" for the agent's work, so an agent waiting for an answer looks idle. A Codex or
+Cursor card waiting at an approval prompt stays Running. "At startup only" means Cursor
+has not started its session in time, for example because it is at a startup prompt.
 
 How well each row has been confirmed against the real tool is recorded in
 [`docs/AGENTS.md`](../AGENTS.md). Claude Code and Cursor were run for real; the others

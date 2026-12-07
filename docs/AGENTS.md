@@ -18,7 +18,7 @@ readers) and `crates/muster-hook` (the forwarder binary). The crate docs in
 | Muster picks the session id | [run] `--session-id` | no; found from rollout [run] | possible (`create-chat`) [run], not used | [run] `--session` | `--session-id` from help | no |
 | Resume | [run] | `codex resume <id>` from help | [run] `--resume <id>` | `--session <id>` from help | `--resume` from help | `--conversation` from help |
 | Status source | hooks via `--settings` [run] | rollout log [run] | hooks via `--plugin-dir` [run] | CLI API polling [run] | terminal | terminal |
-| needs_you (approvals/questions) | [run] | not visible | not visible | not wired | terminal | terminal |
+| needs_you (approvals/questions) | [run] | not visible | not visible | not wired | no (idle when quiet) | no (idle when quiet) |
 | Answer approvals from the board | [run] incl. questions, plans | no | no (see Cursor) | documented, not wired | no | no |
 | Per-launch instructions | [run] | [run] (prompt input) | [run] (manual plugin) | no flag | no | no |
 | Chat transcript | [run] | [run] (log format) | [run] (text only) | [run] (API JSON) | no | no |
@@ -382,7 +382,8 @@ calls (local, no model).
 - **Approvals**: the user's config runs in "Run Everything" mode, so no prompt appeared.
   Hooks can only gate a call before Cursor's own prompt (`beforeShellExecution` /
   `preToolUse` `permission`) `[docs]`. Holding them for the board would make every command
-  wait, so it is not enabled, and Cursor cards do not show `needs_you`.
+  wait, so it is not enabled, and Cursor cards do not show `needs_you` for approvals (only for
+  a startup prompt, when no `sessionStart` arrives in time).
 - **Usage**: `stop` gives token counts and `preCompact` gives `context_window_size`
   `[docs]`. No rate-limit source was found (`about --format json` has none).
 
