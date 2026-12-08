@@ -2,6 +2,12 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## v0.1.12 (2026-12-08)
+
+### New
+
+- **Hand off to another agent from inside a card.** The **Hand off** button in a card's details column is now a split button: click **Hand off** to continue with the same agent as before, or click the arrow next to it to choose another installed agent (such as Antigravity, Codex or Cursor).
+
 ## v0.1.11 (2026-12-07)
 
 ### Fixes
