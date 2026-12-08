@@ -14,6 +14,7 @@
     flag: "M4 14V3M4 3h7l-1.5 3L11 9H4",
     chevronLeft: "M10 3.5L5.5 8l4.5 4.5",
     chevronRight: "M6 3.5l4.5 4.5L6 12.5",
+    chevronDown: "M3.5 6L8 10.5 12.5 6",
     terminal: "M3.5 5l3 3-3 3M8 11.5h4.5",
     pencil: "M10.5 3l2.5 2.5L6 12.5H3.5V10z",
     dot: "M8 8h.01",

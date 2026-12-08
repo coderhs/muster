@@ -13,6 +13,7 @@
   import StatusBadge from "./StatusBadge.svelte";
   import Icon from "./Icon.svelte";
   import Dialog from "./Dialog.svelte";
+  import Popover from "./Popover.svelte";
   import ApprovalBar from "./ApprovalBar.svelte";
   import ChatView from "./ChatView.svelte";
   import Changes from "./Changes.svelte";
@@ -55,8 +56,29 @@
   let killing = $state(false);
   let deleting = $state(false);
   let starting = $state(false);
+  let handingOff = $state(false);
+  let handoffAnchor = $state<HTMLElement | null>(null);
   let msgDraft = $state("");
   const linked = $derived(app.linkedTo(cardId).map((id) => app.card(id)).filter((c) => c != null));
+  const handoffAgents = $derived.by(() => {
+    const list = app.agentsWithShell.filter((a) => a.installed && a.id !== "shell");
+    const i = list.findIndex((a) => a.id === card?.agentId);
+    return i > 0 ? [list[i], ...list.slice(0, i), ...list.slice(i + 1)] : list;
+  });
+  const hasOtherHandoffAgent = $derived(handoffAgents.some((a) => a.id !== card?.agentId));
+
+  async function handoffTo(agentId: string) {
+    if (handingOff) return;
+    handoffAnchor = null;
+    handingOff = true;
+    try {
+      await app.handoff(cardId, agentId);
+    } catch {
+      /* toast shown */
+    } finally {
+      handingOff = false;
+    }
+  }
 
   async function sendMessage() {
     const text = msgDraft.trim();
@@ -622,9 +644,38 @@
               <button class="btn" disabled={starting} onclick={start}><Icon name={card.restorable ? "restore" : "play"} size={11} />{card.restorable ? "Restore" : canResume ? "Resume" : "Start"}</button>
             {/if}
             {#if card.agentId !== "shell"}
-              <button class="btn" title="Continue this work in a new linked card that reads this one first" onclick={() => app.handoff(cardId, card.agentId).catch(() => {})}>
-                <Icon name="handoff" size={12} />Hand off
-              </button>
+              {#if hasOtherHandoffAgent}
+                <div class="split-btn">
+                  <button
+                    class="btn"
+                    disabled={handingOff}
+                    title="Continue this work in a new linked {agent.label} card that reads this one first"
+                    onclick={() => void handoffTo(card.agentId)}
+                  >
+                    <Icon name="handoff" size={12} />Hand off
+                  </button>
+                  <button
+                    class="btn"
+                    disabled={handingOff}
+                    aria-label="Hand off to another agent"
+                    aria-haspopup="menu"
+                    aria-expanded={!!handoffAnchor}
+                    title="Hand off to another agent"
+                    onclick={(e) => (handoffAnchor = handoffAnchor ? null : e.currentTarget)}
+                  >
+                    <Icon name="chevronDown" size={11} />
+                  </button>
+                </div>
+              {:else}
+                <button
+                  class="btn"
+                  disabled={handingOff}
+                  title="Continue this work in a new linked card that reads this one first"
+                  onclick={() => void handoffTo(card.agentId)}
+                >
+                  <Icon name="handoff" size={12} />Hand off
+                </button>
+              {/if}
             {/if}
             <button class="btn danger" onclick={() => (deleting = true)}><Icon name="trash" size={12} />Delete</button>
           </section>
@@ -633,6 +684,19 @@
       </div>
     </div>
   </div>
+
+  {#if handoffAnchor}
+    <Popover anchor={handoffAnchor} onclose={() => (handoffAnchor = null)} width={210}>
+      <div class="sub">Hand off to</div>
+      {#each handoffAgents as a (a.id)}
+        <button class="mi" disabled={handingOff} onclick={() => void handoffTo(a.id)}>
+          <AgentMark agent={a} size={14} />
+          {a.label}
+          {#if a.id === card.agentId}<span class="hint">current</span>{/if}
+        </button>
+      {/each}
+    </Popover>
+  {/if}
 
   {#if killing}
     <Dialog label="Kill session" onclose={() => (killing = false)} width={400}>
@@ -1112,6 +1176,24 @@
   .actions {
     flex-direction: row !important;
     flex-wrap: wrap;
+  }
+  .split-btn {
+    display: inline-flex;
+    align-items: stretch;
+  }
+  .split-btn > .btn:first-child {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .split-btn > .btn:last-child {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    margin-left: -1px;
+    padding: 0 6px;
+  }
+  .split-btn > .btn:focus-visible {
+    position: relative;
+    z-index: 1;
   }
   .confirm {
     padding: 18px 20px 16px;

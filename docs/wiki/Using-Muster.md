@@ -82,6 +82,9 @@ prompt is not sent when resuming.
   into the session) and uses that name as the card's title. It is available on Claude
   Code cards with a running session that is between turns; type a title yourself at
   any time to keep your own.
+- **Hand off**, at the bottom of the details column, creates a new linked card that
+  reads this one and continues the work. Click **Hand off** to use the same agent, or
+  the arrow next to it to pick another installed agent.
 
 ## Looking at a file
 

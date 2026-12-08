@@ -38,8 +38,10 @@ card and can be cancelled.
 
 ## Handoff
 
-`muster handoff <card> [--agent A]` creates a new card, linked to the old one, that
-continues the work, optionally with a different agent.
+From an open card, click **Hand off** to continue the work in a new linked card with
+the same agent, or open the dropdown next to it (or **Hand off to** in the card's
+right-click menu) to choose another installed agent. From the command line,
+`muster handoff <card> [--agent A]` does the same.
 
 ## Spawning a card for a subtask
 
