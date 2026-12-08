@@ -305,7 +305,9 @@ impl Agents {
                     context: c.context_usage,
                     usage: c.rate_limits,
                     resume: c.resume,
-                    ai_rename: self.adapter(agent_id).is_some_and(|a| a.rename_command().is_some()),
+                    ai_rename: self
+                        .adapter(agent_id)
+                        .is_some_and(|a| a.rename_command().is_some() || a.rename_prompt_command("", None).is_some()),
                 }
             }
             None => AgentCapabilities {

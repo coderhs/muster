@@ -215,6 +215,31 @@ impl AgentAdapter for Antigravity {
         self.transcript_for(session_id)
     }
 
+    fn rename_prompt_command(&self, prompt: &str, model: Option<&str>) -> Option<CommandSpec> {
+        let mut args = vec!["--disable-slash-commands".into(), "--print-timeout".into(), "30s".into()];
+        if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
+            args.extend(["--model".into(), m.to_string()]);
+        }
+        args.extend(["--print".into(), prompt.to_string()]);
+        Some(CommandSpec { program: self.program.clone(), args, env: Vec::new(), cwd: std::env::temp_dir() })
+    }
+
+    fn transcript_model_id(&self, transcript: &Path) -> io::Result<Option<String>> {
+        let mut r = ReverseLines::open(transcript, None)?;
+        while let Some((_, line)) = r.next_line()? {
+            if r.bytes_read > chat::SCAN_BUDGET {
+                break;
+            }
+            if contains(&line, b"\"PLANNER_RESPONSE\"") {
+                let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
+                if let Some(m) = v.get("model").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                    return Ok(Some(m.to_string()));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     fn read_chat(&self, transcript: &Path, before: Option<u64>, max_messages: usize) -> io::Result<ChatPage> {
         chat::read_page(transcript, before, max_messages, &parse_chat_line)
     }

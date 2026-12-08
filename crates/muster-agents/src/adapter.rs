@@ -249,6 +249,18 @@ pub trait AgentAdapter: Send + Sync {
         None
     }
 
+    /// One-shot non-interactive command that prints a short title for `prompt`, using
+    /// `model` (raw model id accepted by the CLI) when known. Used for agents without an
+    /// in-session rename command (Antigravity, Pi).
+    fn rename_prompt_command(&self, _prompt: &str, _model: Option<&str>) -> Option<CommandSpec> {
+        None
+    }
+
+    /// Raw model id (as accepted by the CLI's `--model` option) from the transcript tail.
+    fn transcript_model_id(&self, _transcript: &Path) -> io::Result<Option<String>> {
+        Ok(None)
+    }
+
     /// The newest session name the agent recorded in its transcript after byte offset
     /// `after`, if any.
     fn session_name_since(&self, _transcript: &Path, _after: u64) -> io::Result<Option<String>> {

@@ -2,6 +2,12 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## Unreleased
+
+### New
+
+- **Rename with AI for Antigravity and Pi.** **Rename with AI** (in a card's title bar and right-click menu) now works on Antigravity and Pi cards too, running a one-shot print prompt with an excerpt of the conversation using the card's active model.
+
 ## v0.1.13 (2026-12-08)
 
 ### New

@@ -206,6 +206,44 @@ impl AgentAdapter for Pi {
         chat::read_since(transcript, after, max_messages, &parse_chat_line)
     }
 
+    fn rename_prompt_command(&self, prompt: &str, model: Option<&str>) -> Option<CommandSpec> {
+        let mut args = vec!["-p".into(), "--no-session".into(), "--no-tools".into()];
+        if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
+            args.extend(["--model".into(), m.to_string()]);
+        }
+        args.extend(["--".into(), prompt.to_string()]);
+        Some(CommandSpec { program: self.program.clone(), args, env: Vec::new(), cwd: std::env::temp_dir() })
+    }
+
+    fn transcript_model_id(&self, transcript: &Path) -> io::Result<Option<String>> {
+        let mut r = ReverseLines::open(transcript, None)?;
+        while let Some((_, line)) = r.next_line()? {
+            if r.bytes_read > chat::SCAN_BUDGET {
+                break;
+            }
+            if !contains(&line, b"\"model") {
+                continue;
+            }
+            let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
+            match v.get("type").and_then(Value::as_str) {
+                Some("message") => {
+                    if let Some(m) =
+                        v.pointer("/message/model").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+                    {
+                        return Ok(Some(m.to_string()));
+                    }
+                }
+                Some("model_change") => {
+                    if let Some(m) = v.get("modelId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                        return Ok(Some(m.to_string()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
+
     fn context_usage(&self, transcript: &Path) -> io::Result<Option<ContextUsage>> {
         let mut r = ReverseLines::open(transcript, None)?;
         while let Some((_, line)) = r.next_line()? {

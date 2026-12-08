@@ -77,11 +77,11 @@ prompt is not sent when resuming.
   itself in full screen too and the card fills the screen. The same button (now
   showing inward arrows) or ⇧⌘↵ puts the card back over the board. Esc and ⌘W still
   close the card, and Muster remembers full screen for the next card you open.
-- **Rename with AI**, next to the title and in the card's right-click menu, asks
-  Claude Code to name the session from the conversation so far (it types `/rename`
-  into the session) and uses that name as the card's title. It is available on Claude
-  Code cards with a running session that is between turns; type a title yourself at
-  any time to keep your own.
+- **Rename with AI**, next to the title and in the card's right-click menu, names the
+  session from the conversation so far: on Claude Code it runs `/rename` in the
+  session, and on Antigravity and Pi it runs a one-shot print prompt using the card's
+  active model. Available on running sessions that are between turns; type a title
+  yourself at any time to keep your own.
 - **Hand off**, at the bottom of the details column, creates a new linked card that
   reads this one and continues the work. Click **Hand off** to use the same agent, or
   the arrow next to it to pick another installed agent.

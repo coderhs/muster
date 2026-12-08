@@ -404,9 +404,22 @@ fn antigravity_session_discovery_usage_and_chat() {
         AgentEvent::TurnFinished { last_message: Some(m), .. } if m == "Everything looks clean."
     )));
 
-    // 4. Context usage & turn state
+    // 4. Context usage, raw model id, rename command & turn state
     let ctx = agy.context_usage(&transcript).unwrap().expect("context usage");
     assert_eq!(ctx.used_tokens, 15500);
+    assert_eq!(agy.transcript_model_id(&transcript).unwrap().as_deref(), Some("gemini-4-neon-medium"));
+    assert_eq!(
+        agy.rename_prompt_command("title it", Some("gemini-4-neon-medium")).unwrap().args,
+        [
+            "--disable-slash-commands",
+            "--print-timeout",
+            "30s",
+            "--model",
+            "gemini-4-neon-medium",
+            "--print",
+            "title it"
+        ]
+    );
     assert_eq!(agy.turn_state(&transcript).unwrap(), TurnState::Ended);
 
     // 5. Chat reading
@@ -469,6 +482,11 @@ fn pi_session_log_model_usage_and_chat() {
     assert_eq!(ctx.used_tokens, 2 + 83632 + 1976);
     assert_eq!(ctx.window_tokens, Some(1_000_000));
     assert!((ctx.used_percent.unwrap() - 8.561).abs() < 0.01);
+    assert_eq!(pi.transcript_model_id(&log).unwrap().as_deref(), Some("claude-fable-5-2"));
+    assert_eq!(
+        pi.rename_prompt_command("title it", Some("claude-fable-5-2")).unwrap().args,
+        ["-p", "--no-session", "--no-tools", "--model", "claude-fable-5-2", "--", "title it"]
+    );
     assert_eq!(pi.turn_state(&log).unwrap(), TurnState::Ended);
 
     let page = pi.read_chat(&log, None, 20).unwrap();
