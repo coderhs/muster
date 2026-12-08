@@ -2,6 +2,18 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## v0.1.13 (2026-12-08)
+
+### New
+
+- **Antigravity cards show model, context usage, chat and turn status.** Muster now discovers each Antigravity conversation from its local summary database (with `history.jsonl` fallback), tails its `transcript.jsonl` for the active model, token count, Running/Done turn status and Chat messages, and enables Resume (`agy --conversation <id>`).
+- **Pi cards show model, context progress bar, chat and turn status.** Muster now tails Pi's session log under `~/.pi/agent/sessions` for `model_change`, per-response token usage (with the model's `contextWindow` read from `~/.pi/agent/models-store.json` for a real percentage bar), Running/Done status and Chat messages.
+
+### Fixes
+
+- Log-driven cards (Codex, Antigravity, Pi) started without an initial prompt — or restored across a daemon restart — now lazily discover their session log as soon as the first turn runs.
+- Handing off a card now updates the project's remembered "last used" agent in the new-card picker.
+
 ## v0.1.12 (2026-12-08)
 
 ### New
