@@ -11,6 +11,7 @@ publish = false
 # Synchronous on purpose (std threads and channels): the daemon can wrap the receiver
 # in whatever runtime it uses, and this crate stays small.
 [dependencies]
+rusqlite = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

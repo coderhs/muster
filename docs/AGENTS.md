@@ -13,16 +13,16 @@ readers) and `crates/muster-hook` (the forwarder binary). The crate docs in
 | | Claude Code | Codex | Cursor | opencode | Gemini CLI | Antigravity |
 |---|---|---|---|---|---|---|
 | Version checked | 2.1.323 | 0.139.0 | 2026.11.05 | 2.0.32 | 0.46.0 | 1.2.2 |
-| Could run a turn here | yes | no (not logged in) | yes | no (free quota used up) | no (account tier refused) | not tried |
-| Launch with prompt | [run] | built from help | [run] | `--prompt` from help; `run` [run] | from help | from help |
-| Muster picks the session id | [run] `--session-id` | no; found from rollout [run] | possible (`create-chat`) [run], not used | [run] `--session` | `--session-id` from help | no |
-| Resume | [run] | `codex resume <id>` from help | [run] `--resume <id>` | `--session <id>` from help | `--resume` from help | `--conversation` from help |
-| Status source | hooks via `--settings` [run] | rollout log [run] | hooks via `--plugin-dir` [run] | CLI API polling [run] | terminal | terminal |
-| needs_you (approvals/questions) | [run] | not visible | not visible | not wired | no (idle when quiet) | no (idle when quiet) |
+| Could run a turn here | yes | no (not logged in) | yes | no (free quota used up) | no (account tier refused) | yes |
+| Launch with prompt | [run] | built from help | [run] | `--prompt` from help; `run` [run] | from help | [run] `-i` |
+| Muster picks the session id | [run] `--session-id` | no; found from rollout [run] | possible (`create-chat`) [run], not used | [run] `--session` | `--session-id` from help | no; found from `conversation_summaries.db` / `history.jsonl` [run] |
+| Resume | [run] | `codex resume <id>` from help | [run] `--resume <id>` | `--session <id>` from help | `--resume` from help | `--conversation <id>` from help |
+| Status source | hooks via `--settings` [run] | rollout log [run] | hooks via `--plugin-dir` [run] | CLI API polling [run] | terminal | transcript log [run] |
+| needs_you (approvals/questions) | [run] | not visible | not visible | not wired | no (idle when quiet) | not visible |
 | Answer approvals from the board | [run] incl. questions, plans | no | no (see Cursor) | documented, not wired | no | no |
 | Per-launch instructions | [run] | [run] (prompt input) | [run] (manual plugin) | no flag | no | no |
-| Chat transcript | [run] | [run] (log format) | [run] (text only) | [run] (API JSON) | no | no |
-| Context usage | [run] | [run] (log format) | [run] tokens, no window | tokens only | no | no |
+| Chat transcript | [run] | [run] (log format) | [run] (text only) | [run] (API JSON) | no | [run] |
+| Context usage | [run] | [run] (log format) | [run] tokens, no window | tokens only | no | [run] tokens, no window |
 | Usage limits | [run] status line | rollout `rate_limits` (log format) | none found | none | no | no |
 
 `[run]` = verified by running the CLI on this machine; `[docs]` = documentation only.
@@ -423,20 +423,31 @@ turn completed. Two runs: `opencode run` once, plus read-only `opencode api` que
   for Gemini Code Assist for individuals"), so no runs. Flags from `--help`:
   `--session-id <uuid>`, `--resume <latest|index>`, `-i <prompt>`. Resume by id is
   unverified.
-- Antigravity: flags from `--help`: `-i <prompt>`, `--conversation <id>`, `--continue`,
-  `--add-dir`. No way to preset an id; no runs.
-- Both use terminal-activity status (`StatusSource::Terminal`).
+- Antigravity (`crates/muster-agents/src/antigravity.rs`): [run] flags `-i <prompt>`,
+  `--conversation <id>`, `--model <id>`, `--continue`, `--add-dir`. No way to preset an
+  id; Muster discovers the conversation id from
+  `~/.gemini/antigravity-cli/conversation_summaries.db` (read-only, matching
+  `workspace_uris` and timestamp) with a fallback to `history.jsonl`, then tails
+  `brain/<id>/.system_generated/logs/transcript.jsonl` (`StatusSource::SessionLog`).
+  Each `PLANNER_RESPONSE` gives `model`, `input_tokens`, and `cache_read_tokens` (no
+  context window is recorded locally, so the meter shows tokens). `USER_INPUT` and
+  `PLANNER_RESPONSE` populate the Chat tab and turn status.
+- Gemini uses terminal-activity status (`StatusSource::Terminal`).
 
 ## Qwen Code (`qwen`) and Pi (`pi` 1.7.0)
 
 - Qwen Code: not installed here, no runs. It is a Gemini CLI fork; flags from its CLI
   reference: `--session-id <id>`, `--resume <id>`, `-i <prompt>` (same shape as Gemini).
-- Pi: flags from `--help`: positional messages (after `--`), `--session-id <id>` ("use
-  the current directory's existing session with the ID, creating it otherwise"), so the
-  same flag starts and resumes. Its own session ids are UUIDs (v7); Muster passes a v4,
-  which Pi accepts. [run] Started a card, exited Pi, pressed Resume: the conversation
-  came back.
-- Both use terminal-activity status (`StatusSource::Terminal`).
+  Uses terminal-activity status (`StatusSource::Terminal`).
+- Pi (`crates/muster-agents/src/pi.rs`): flags from `--help`: positional messages
+  (after `--`), `--session-id <id>` ("use the current directory's existing session with
+  the ID, creating it otherwise"), so the same flag starts and resumes. Its own session
+  ids are UUIDs (v7); Muster passes a v4, which Pi accepts. [run] Started a card, exited
+  Pi, pressed Resume: the conversation came back. Muster tails the session JSONL under
+  `~/.pi/agent/sessions/--<cwd-slug>--/*_<id>.jsonl` (`StatusSource::SessionLog`) for
+  `model_change`, per-response `usage` (`input + cacheRead + cacheWrite`, with
+  `contextWindow` looked up from `~/.pi/agent/models-store.json`), `stopReason`
+  (`toolUse`/`stop`), and Chat messages.
 
 ## Hook authenticity (all hooked agents)
 
@@ -502,7 +513,7 @@ Fill in for each agent before calling it supported (`AgentAdapter` in
 ### Files to change
 
 The smallest useful integration (launch with a prompt, a session id Muster picks,
-resume, terminal-activity status) is what Gemini, Qwen Code and Pi have. For one like
+resume, terminal-activity status) is what Gemini and Qwen Code have. For one like
 that, copy an adapter in `basic.rs` and touch these places:
 
 | Where | What |
@@ -516,7 +527,7 @@ that, copy an adapter in `basic.rs` and touch these places:
 | `crates/muster-agents/tests/other_agents.rs` | The id in `registry_has_all_agents`, plus asserts on the launch and resume argv. |
 | `crates/musterd/tests/common/mod.rs` | The executable in `start_daemon`'s fake-agent list. |
 | `crates/musterd/src/accounts.rs` | Optional: a sign-in check from the CLI's local state (never read a token). Without one, `signedIn` is left out. |
-| `crates/musterd/src/agents.rs` | Only if a capability must be overridden, as for Antigravity's resume. |
+| `crates/musterd/src/agents.rs` | Only if a capability must be overridden. |
 | Docs | The agent id in `docs/PROTOCOL.md` (`Agent` and `AgentAccount`), the table and list in `docs/wiki/Agents.md`, the README's agent list, and a section here with the version and `[run]`/`[docs]` per fact. |
 
 Pass the prompt after an option terminator, or in a flag's value, so a prompt that

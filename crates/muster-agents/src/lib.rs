@@ -78,6 +78,7 @@
 //! Code shows its trust dialog and no hook runs until it is accepted.
 
 pub mod adapter;
+pub mod antigravity;
 pub mod basic;
 mod chat;
 pub mod claude;
@@ -85,6 +86,7 @@ pub mod codex;
 pub mod cursor;
 pub mod model;
 pub mod opencode;
+pub mod pi;
 pub mod receiver;
 pub mod status;
 pub mod tail;
@@ -93,12 +95,14 @@ pub mod types;
 pub use adapter::{
     find_on_path, now_ms, AdapterRegistry, AgentAdapter, Capabilities, HookConfig, LaunchSpec, SessionRef, StatusSource,
 };
-pub use basic::{Antigravity, Gemini, Pi, Qwen};
+pub use antigravity::Antigravity;
+pub use basic::{Gemini, Qwen};
 pub use claude::ClaudeCode;
 pub use codex::Codex;
 pub use cursor::Cursor;
 pub use model::model_label;
 pub use opencode::Opencode;
+pub use pi::Pi;
 pub use receiver::{AnswerError, HookReceiver, PendingPermission};
 pub use status::{StatusTracker, TrackerChange};
 pub use types::*;

@@ -9,14 +9,14 @@ exposes.
 | | Claude Code | Codex | Cursor | opencode | Gemini | Antigravity | Qwen Code | Pi | Shell |
 |---|---|---|---|---|---|---|---|---|---|
 | Start with a prompt | yes | yes | yes | yes | yes | yes | yes | yes | command |
-| Resume | yes | yes | yes | yes | yes | no | yes | yes | – |
-| Status from | hooks | its session log | hooks | terminal activity and its local API | terminal activity | terminal activity | terminal activity | terminal activity | terminal activity |
+| Resume | yes | yes | yes | yes | yes | yes | yes | yes | – |
+| Status from | hooks | its session log | hooks | terminal activity and its local API | terminal activity | its session log | terminal activity | its session log | terminal activity |
 | "Needs you" | yes | no | at startup only | no | no | no | no | no | – |
 | Answer approvals from the card | yes | no | no | no | no | no | no | no | – |
-| Chat view | yes | yes | text only | yes | no | no | no | no | – |
-| Context meter | yes | yes | tokens | tokens | no | no | no | no | – |
+| Chat view | yes | yes | text only | yes | no | yes | no | yes | – |
+| Context meter | yes | yes | tokens | tokens | no | tokens | no | yes | – |
 | Usage limits | yes | from its log | no | no | no | no | no | no | – |
-| Model on the card | yes | yes | yes | yes | no | no | no | no | – |
+| Model on the card | yes | yes | yes | yes | no | yes | no | yes | – |
 | Choose the model (`--model`) | yes | yes | yes | **no** | yes | yes | yes | yes | – |
 | Signed-in check | yes | yes | yes | yes | yes | no | no | no | – |
 
@@ -55,10 +55,16 @@ are partly built from their documentation.
 - **Codex**: status is read from the session log Codex writes. Hooks are off.
 - **opencode**: Muster asks opencode's local API at status changes and when the chat
   view opens, not continuously.
-- **Gemini, Antigravity**: started and (for Gemini) resumed; status comes from
-  terminal activity.
-- **Qwen Code, Pi**: started with a session id Muster picks, so they resume (checked
-  for Pi; Qwen Code is from its documentation); status comes from terminal activity.
+- **Antigravity**: status, model, context tokens and chat are read from its transcript
+  log (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`),
+  and sessions are matched from `conversation_summaries.db` (or `history.jsonl`) so
+  cards can be resumed with `--conversation`.
+- **Pi**: started with a session id Muster picks (`--session-id`), so it resumes.
+  Status, model, context percentage (using `contextWindow` from
+  `~/.pi/agent/models-store.json`) and chat are read from its session log under
+  `~/.pi/agent/sessions`.
+- **Gemini, Qwen Code**: started with a session id Muster picks and resumed; status
+  comes from terminal activity.
 - **Shell**: a plain terminal card, optionally running a command.
 
 ## Choosing a model

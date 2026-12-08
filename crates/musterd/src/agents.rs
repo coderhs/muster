@@ -304,9 +304,7 @@ impl Agents {
                     chat: c.transcript || agent_id == "opencode",
                     context: c.context_usage,
                     usage: c.rate_limits,
-                    // Antigravity's resume flag is documented but unverified, and there is no
-                    // way to learn a conversation id to resume.
-                    resume: c.resume && agent_id != "antigravity",
+                    resume: c.resume,
                     ai_rename: self.adapter(agent_id).is_some_and(|a| a.rename_command().is_some()),
                 }
             }
@@ -1170,13 +1168,10 @@ impl Agents {
         tokio::spawn(async move {
             let deadline = std::time::Instant::now() + FIND_SESSION_FOR;
             let found = loop {
-                let r = if resumed {
-                    card.agent_session_id.as_deref().and_then(|s| adapter.transcript_path(s, Path::new(&card.cwd))).map(
-                        |p| muster_agents::adapter::SessionRef {
-                            session_id: card.agent_session_id.clone().unwrap(),
-                            transcript: Some(p),
-                        },
-                    )
+                let r = if let Some(s) = card.agent_session_id.as_deref() {
+                    adapter
+                        .transcript_path(s, Path::new(&card.cwd))
+                        .map(|p| muster_agents::adapter::SessionRef { session_id: s.to_string(), transcript: Some(p) })
                 } else {
                     adapter.find_session(Path::new(&card.cwd), now)
                 };
@@ -1219,8 +1214,40 @@ impl Agents {
         let (path, offset) = {
             let cards = self.cards.lock().unwrap();
             let Some(ca) = cards.get(card_id) else { return };
-            let Some(p) = ca.tracker.transcript_path.clone() else { return };
-            (p, ca.log_offset)
+            (ca.tracker.transcript_path.clone(), ca.log_offset)
+        };
+        let path = match path {
+            Some(p) => p,
+            None => {
+                // Interactive cards started without an initial prompt (or restored across a
+                // daemon restart) may not have a session file yet until a turn runs.
+                let created_at = card.created_at.max(0) as u64;
+                let found = blocking(|| {
+                    if let Some(s) = card.agent_session_id.as_deref() {
+                        adapter.transcript_path(s, Path::new(&card.cwd)).map(|p| muster_agents::adapter::SessionRef {
+                            session_id: s.to_string(),
+                            transcript: Some(p),
+                        })
+                    } else {
+                        adapter.find_session(Path::new(&card.cwd), created_at)
+                    }
+                });
+                let Some(found) = found else {
+                    return;
+                };
+                let Some(p) = found.transcript.as_ref().map(|p| p.to_string_lossy().into_owned()) else {
+                    return;
+                };
+                {
+                    let mut cards = self.cards.lock().unwrap();
+                    let Some(ca) = cards.get_mut(card_id) else { return };
+                    ca.tracker.session_id = Some(found.session_id.clone());
+                    ca.tracker.transcript_path = Some(p.clone());
+                }
+                let _ = st.store.lock().unwrap().set_agent_session_id(&card.id, Some(&found.session_id));
+                log!("card {}: {} session {}", card.id, card.agent_id, found.session_id);
+                p
+            }
         };
         // Validated when it was found, and again now (it may have been replaced since).
         let Some(path) = adapter.validate_transcript_path(Path::new(&path)) else { return };

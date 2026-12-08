@@ -314,9 +314,9 @@ impl Default for AdapterRegistry {
             .with(Arc::new(crate::cursor::Cursor::default()))
             .with(Arc::new(crate::opencode::Opencode::default()))
             .with(Arc::new(crate::basic::Gemini::default()))
-            .with(Arc::new(crate::basic::Antigravity::default()))
+            .with(Arc::new(crate::antigravity::Antigravity::default()))
             .with(Arc::new(crate::basic::Qwen::default()))
-            .with(Arc::new(crate::basic::Pi::default()))
+            .with(Arc::new(crate::pi::Pi::default()))
     }
 }
 

@@ -334,3 +334,150 @@ fn model_flags_go_before_the_prompt() {
         assert!(!args.iter().any(|a| a == "model-a" || a == "-m" || a == "--model"), "{id}: {args:?}");
     }
 }
+
+#[test]
+fn antigravity_session_discovery_usage_and_chat() {
+    let dir = std::env::temp_dir().join(format!("muster-agents-agy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cwd = dir.join("repo");
+    std::fs::create_dir_all(&cwd).unwrap();
+
+    let conv_id = "93bc30f8-104c-4ad1-97a4-b9a7d8f08316";
+    let logs_dir = dir.join("brain").join(conv_id).join(".system_generated").join("logs");
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    let transcript = logs_dir.join("transcript.jsonl");
+    let lines = [
+        r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-08T07:42:53Z","content":"<USER_REQUEST>\nCheck the repo.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>"}"#,
+        r#"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T07:42:54Z","model":"gemini-4-neon-medium","input_tokens":2100,"cache_read_tokens":9800,"output_tokens":120,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"git status\""}}]}"#,
+        r#"{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-08T07:42:55Z","content":"clean"}"#,
+        r#"{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T07:42:56Z","model":"gemini-4-neon-medium","input_tokens":3500,"cache_read_tokens":12000,"output_tokens":80,"content":"Everything looks clean."}"#,
+    ];
+    std::fs::write(&transcript, lines.join("\n") + "\n").unwrap();
+
+    let agy = Antigravity { program: "agy".into(), home: dir.clone() };
+    let now = now_ms();
+
+    // 1. Fallback discovery via history.jsonl
+    let hist = format!(
+        "{{\"display\":\"Check the repo.\",\"timestamp\":{now},\"workspace\":\"{}\",\"conversationId\":\"{conv_id}\"}}\n",
+        cwd.display()
+    );
+    std::fs::write(dir.join("history.jsonl"), hist).unwrap();
+    let found = agy.find_session(&cwd, now.saturating_sub(1000)).expect("find via history.jsonl");
+    assert_eq!(found.session_id, conv_id);
+    assert_eq!(found.transcript.as_deref(), Some(transcript.as_path()));
+    assert!(agy.validate_transcript_path(&transcript).is_some());
+    assert!(agy.validate_transcript_path(&dir.join("history.jsonl")).is_none());
+
+    // 2. Primary discovery via conversation_summaries.db
+    std::fs::remove_file(dir.join("history.jsonl")).unwrap();
+    let db = rusqlite::Connection::open(dir.join("conversation_summaries.db")).unwrap();
+    db.execute(
+        "CREATE TABLE conversation_summaries (conversation_id text, workspace_uris text, last_modified_time datetime)",
+        [],
+    )
+    .unwrap();
+    let uris = format!("[\"file://{}\"]", cwd.display());
+    db.execute("INSERT INTO conversation_summaries VALUES (?1, ?2, '2026-12-08 08:00:00+00:00')", [conv_id, &uris])
+        .unwrap();
+    drop(db);
+    let found_db = agy.find_session(&cwd, now.saturating_sub(1000)).expect("find via db");
+    assert_eq!(found_db.session_id, conv_id);
+
+    // 3. Log events: turn start, usage (model + context), tool call, turn finish
+    let (events, next) = agy.log_events("card-1", &transcript, 0).unwrap();
+    assert!(next > 0);
+    assert!(matches!(&events[0].kind, AgentEvent::TurnStarted { prompt: Some(p) } if p == "Check the repo."));
+    let usages: Vec<&UsageSnapshot> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            AgentEvent::Usage { usage } => Some(usage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usages.len(), 2);
+    assert_eq!(usages[1].model_id.as_deref(), Some("gemini-4-neon-medium"));
+    assert_eq!(usages[1].context.as_ref().unwrap().used_tokens, 15500);
+    assert!(events.iter().any(|e| matches!(&e.kind, AgentEvent::ToolStarted { tool, .. } if tool == "run_command")));
+    assert!(events.iter().any(|e| matches!(
+        &e.kind,
+        AgentEvent::TurnFinished { last_message: Some(m), .. } if m == "Everything looks clean."
+    )));
+
+    // 4. Context usage & turn state
+    let ctx = agy.context_usage(&transcript).unwrap().expect("context usage");
+    assert_eq!(ctx.used_tokens, 15500);
+    assert_eq!(agy.turn_state(&transcript).unwrap(), TurnState::Ended);
+
+    // 5. Chat reading
+    let page = agy.read_chat(&transcript, None, 20).unwrap();
+    assert_eq!(page.messages.len(), 3);
+    assert_eq!(page.messages[0].role, ChatRole::User);
+    assert!(matches!(&page.messages[0].parts[0], ChatPart::Text { text } if text == "Check the repo."));
+    assert_eq!(page.messages[1].role, ChatRole::Assistant);
+    assert_eq!(page.messages[1].model.as_deref(), Some("gemini-4-neon-medium"));
+    assert!(matches!(&page.messages[1].parts[0], ChatPart::ToolCall { name, .. } if name == "run_command"));
+    assert_eq!(page.messages[2].role, ChatRole::Assistant);
+    assert!(matches!(&page.messages[2].parts[0], ChatPart::Text { text } if text == "Everything looks clean."));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pi_session_log_model_usage_and_chat() {
+    let dir = std::env::temp_dir().join(format!("muster-agents-pi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cwd = dir.join("repo");
+    std::fs::create_dir_all(&cwd).unwrap();
+
+    let sid = "45f962c4-92f0-4839-80a5-bc65563b837f";
+    let slug_dir = dir.join("sessions").join(muster_agents::pi::cwd_slug(&cwd));
+    std::fs::create_dir_all(&slug_dir).unwrap();
+    let log = slug_dir.join(format!("2026-12-07T16-55-23-603Z_{sid}.jsonl"));
+    let lines = [
+        format!(r#"{{"type":"session","version":3,"id":"{sid}","timestamp":"2026-12-07T16:55:23.603Z","cwd":"{}"}}"#, cwd.display()),
+        r#"{"type":"model_change","id":"m1","parentId":null,"timestamp":"2026-12-07T16:55:25.005Z","provider":"claude-bridge","modelId":"claude-fable-5-2"}"#.into(),
+        r#"{"type":"message","id":"u1","timestamp":"2026-12-07T16:56:28.256Z","message":{"role":"user","content":[{"type":"text","text":"Check git status"}]}}"#.into(),
+        r#"{"type":"message","id":"a1","timestamp":"2026-12-07T16:56:32.023Z","message":{"role":"assistant","model":"claude-fable-5-2","stopReason":"toolUse","usage":{"input":2,"output":200,"cacheRead":52716,"cacheWrite":6193},"content":[{"type":"thinking","thinking":"..."},{"type":"toolCall","id":"toolu_1","name":"bash","arguments":{"command":"git status"}}]}}"#.into(),
+        r#"{"type":"message","id":"t1","timestamp":"2026-12-07T16:56:32.096Z","message":{"role":"toolResult","toolCallId":"toolu_1","toolName":"bash","content":[{"type":"text","text":"clean"}]}}"#.into(),
+        r#"{"type":"message","id":"a2","timestamp":"2026-12-07T16:56:35.000Z","message":{"role":"assistant","model":"claude-fable-5-2","stopReason":"stop","usage":{"input":2,"output":150,"cacheRead":83632,"cacheWrite":1976},"content":[{"type":"text","text":"Working tree is clean."}]}}"#.into(),
+    ];
+    std::fs::write(&log, lines.join("\n") + "\n").unwrap();
+    std::fs::write(
+        dir.join("models-store.json"),
+        r#"{"anthropic":{"models":[{"id":"claude-fable-5-2","contextWindow":1000000}]}}"#,
+    )
+    .unwrap();
+
+    let pi = Pi { program: "pi".into(), sessions_dir: dir.join("sessions") };
+    assert_eq!(pi.transcript_path(sid, &cwd).as_deref(), Some(log.as_path()));
+    assert!(pi.validate_transcript_path(&log).is_some());
+
+    let (events, next) = pi.log_events("card-1", &log, 0).unwrap();
+    assert!(next > 0);
+    assert!(events
+        .iter()
+        .any(|e| matches!(&e.kind, AgentEvent::TurnStarted { prompt: Some(p) } if p == "Check git status")));
+    assert!(events.iter().any(|e| matches!(&e.kind, AgentEvent::ToolStarted { tool, .. } if tool == "bash")));
+    assert!(events.iter().any(|e| matches!(&e.kind, AgentEvent::ToolFinished { tool, .. } if tool == "bash")));
+    assert!(events.iter().any(|e| matches!(
+        &e.kind,
+        AgentEvent::TurnFinished { last_message: Some(m), .. } if m == "Working tree is clean."
+    )));
+
+    let ctx = pi.context_usage(&log).unwrap().expect("context usage");
+    assert_eq!(ctx.used_tokens, 2 + 83632 + 1976);
+    assert_eq!(ctx.window_tokens, Some(1_000_000));
+    assert!((ctx.used_percent.unwrap() - 8.561).abs() < 0.01);
+    assert_eq!(pi.turn_state(&log).unwrap(), TurnState::Ended);
+
+    let page = pi.read_chat(&log, None, 20).unwrap();
+    assert_eq!(page.messages.len(), 3);
+    assert_eq!(page.messages[0].role, ChatRole::User);
+    assert_eq!(page.messages[1].model.as_deref(), Some("claude-fable-5-2"));
+    assert!(matches!(&page.messages[1].parts[0], ChatPart::Thinking));
+    assert!(matches!(&page.messages[1].parts[1], ChatPart::ToolCall { name, .. } if name == "bash"));
+    assert!(matches!(&page.messages[2].parts[0], ChatPart::Text { text } if text == "Working tree is clean."));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

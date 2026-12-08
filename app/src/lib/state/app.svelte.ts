@@ -490,6 +490,7 @@ export class AppState {
 
   async handoff(id: Id, agentId?: string) {
     const { card } = await this.call("card.handoff", { id, agentId });
+    remember(`muster.lastAgent.${card.projectId}`, card.agentId);
     this.applyCard(card);
     const [x, y] = id < card.id ? [id, card.id] : [card.id, id];
     this.links = new Set(this.links).add(linkKey(x, y));
