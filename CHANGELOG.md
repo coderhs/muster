@@ -2,6 +2,12 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## v0.1.15 (2026-12-09)
+
+### Fixes
+
+- **Antigravity cards finish and notify when the executor stops on an API error.** When Antigravity aborts a turn with an error (such as HTTP 404 `NOT_FOUND`), it records the error step in its conversation SQLite database without writing to `transcript.jsonl`. Muster now checks the conversation database (read-only) when a card goes quiet, transitions the card from **Running** to **Done**, and sends a desktop notification so you can continue.
+
 ## v0.1.14 (2026-12-09)
 
 ### New
