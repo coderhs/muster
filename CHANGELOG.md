@@ -2,6 +2,12 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## v0.1.16 (2026-12-09)
+
+### Fixes
+
+- **Upgrading Muster now restarts `musterd` automatically.** `musterd` records its version in `daemon.json`, and when `Muster.app` launches against an older daemon (including releases before `0.1.16`), it gracefully stops the old `musterd` (`SIGTERM`, leaving all tmux sessions running) and starts the new one. `muster doctor` also reports the running daemon's version.
+
 ## v0.1.15 (2026-12-09)
 
 ### Fixes
