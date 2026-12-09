@@ -201,7 +201,12 @@ fn ensure_token(home: &Path) -> Result<String, String> {
 }
 
 fn write_daemon_json(home: &Path, port: u16) -> Result<(), String> {
-    let body = serde_json::json!({ "pid": std::process::id(), "port": port }).to_string();
+    let body = serde_json::json!({
+        "pid": std::process::id(),
+        "port": port,
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+    .to_string();
     let tmp = home.join("daemon.json.tmp");
     std::fs::write(&tmp, body).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, home.join("daemon.json")).map_err(|e| e.to_string())

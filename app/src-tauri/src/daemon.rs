@@ -1,8 +1,10 @@
-//! Finding and, when needed, starting the Muster daemon.
+//! Finding and, when needed, starting (or restarting on upgrade) the Muster daemon.
 //!
-//! The shell starts `musterd run` only when no live daemon owns `$MUSTER_HOME`, detaches
-//! it into its own process group so it outlives the app, and never stops it. The
-//! daemon's own lock on `daemon.lock` is the final guard against two daemons.
+//! The shell starts `musterd run` when no live daemon owns `$MUSTER_HOME`, detaches it
+//! into its own process group so it outlives the app, and replaces an outdated daemon
+//! gracefully with `SIGTERM` (tmux sessions survive) when the running version differs
+//! from the app's version. The daemon's own lock on `daemon.lock` is the final guard
+//! against two daemons.
 
 use serde::Deserialize;
 use std::net::{SocketAddr, TcpStream};
@@ -31,10 +33,12 @@ fn default_home(home: &Path) -> PathBuf {
     xdg.unwrap_or_else(|| home.join(".local/share")).join("muster")
 }
 
-#[derive(Deserialize, Clone, Copy)]
+#[derive(Deserialize, Clone)]
 pub struct DaemonJson {
     pub pid: Option<i32>,
     pub port: u16,
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 pub fn read_daemon_json(home: &Path) -> Result<DaemonJson, String> {
@@ -59,8 +63,13 @@ fn pid_alive(pid: i32) -> bool {
 
 /// A daemon is live when daemon.json names a running `musterd` process. (No TCP probe:
 /// the daemon would log every half-open connection.)
+#[cfg(test)]
 pub fn is_live(home: &Path) -> bool {
     let Ok(dj) = read_daemon_json(home) else { return false };
+    is_live_json(&dj)
+}
+
+fn is_live_json(dj: &DaemonJson) -> bool {
     match dj.pid {
         Some(pid) => pid_alive(pid) && is_musterd(pid),
         None => {
@@ -68,6 +77,28 @@ pub fn is_live(home: &Path) -> bool {
             TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
         }
     }
+}
+
+fn is_current_version(dj: &DaemonJson) -> bool {
+    dj.version.as_deref() == Some(env!("CARGO_PKG_VERSION"))
+}
+
+/// Gracefully stops a verified `musterd` process with `SIGTERM` and waits up to 5 s
+/// for it to finish saving scrollback, remove `daemon.json`, and release `daemon.lock`.
+fn stop_musterd(pid: i32) -> bool {
+    if !pid_alive(pid) || !is_musterd(pid) {
+        return true;
+    }
+    unsafe {
+        libc::kill(pid, libc::SIGTERM);
+    }
+    for _ in 0..100 {
+        if !pid_alive(pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    !pid_alive(pid)
 }
 
 /// Guards against a stale daemon.json whose pid now belongs to another program.
@@ -128,18 +159,42 @@ pub enum Ensure {
     Starting,
 }
 
-/// Starts the daemon unless one is live. Rate-limited so a slow start is not doubled.
+/// Starts the daemon unless one of the current version is live. If a live `musterd`
+/// from a different version (or an older release without `version` in `daemon.json`) is
+/// running, stops it gracefully with `SIGTERM` (leaving tmux sessions untouched) and
+/// starts the bundled binary. Rate-limited so a slow start is not doubled.
 /// `explicit` is a user request ("Start daemon"); it ignores MUSTER_NO_DAEMON_START.
 pub fn ensure_running(explicit: bool) -> Result<Ensure, String> {
     let home = muster_home()?;
-    if is_live(&home) {
-        return Ok(Ensure::AlreadyRunning);
-    }
-    // MUSTER_NO_DAEMON_START=1: never start one at launch (e.g. while using the mock).
+    // MUSTER_NO_DAEMON_START=1: never start or restart one at launch (e.g. while using the mock).
     if !explicit && std::env::var_os("MUSTER_NO_DAEMON_START").is_some_and(|v| v == "1") {
         return Ok(Ensure::AlreadyRunning);
     }
     let mut last = LAST_SPAWN.lock().unwrap();
+    if let Ok(dj) = read_daemon_json(&home) {
+        if is_live_json(&dj) {
+            if is_current_version(&dj) {
+                return Ok(Ensure::AlreadyRunning);
+            }
+            if last.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+                return Ok(Ensure::Starting);
+            }
+            let Some(pid) = dj.pid.filter(|&p| pid_alive(p) && is_musterd(p)) else {
+                return Ok(Ensure::AlreadyRunning);
+            };
+            if find_binary("musterd").is_none() {
+                return Ok(Ensure::AlreadyRunning);
+            }
+            eprintln!(
+                "muster-app: restarting outdated musterd (pid {pid}, version {} -> {})",
+                dj.version.as_deref().unwrap_or("unknown"),
+                env!("CARGO_PKG_VERSION"),
+            );
+            if !stop_musterd(pid) {
+                return Err(format!("timed out waiting for outdated musterd (pid {pid}) to stop"));
+            }
+        }
+    }
     if last.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
         return Ok(Ensure::Starting);
     }
@@ -189,6 +244,23 @@ pub fn ensure_running(explicit: bool) -> Result<Ensure, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn daemon_json_version_check() {
+        let old: DaemonJson = serde_json::from_str(r#"{"pid":123,"port":9000}"#).unwrap();
+        assert_eq!(old.version, None);
+        assert!(!is_current_version(&old));
+
+        let mismatch: DaemonJson = serde_json::from_str(r#"{"pid":123,"port":9000,"version":"0.0.1"}"#).unwrap();
+        assert!(!is_current_version(&mismatch));
+
+        let current: DaemonJson = serde_json::from_str(&format!(
+            r#"{{"pid":123,"port":9000,"version":"{}"}}"#,
+            env!("CARGO_PKG_VERSION")
+        ))
+        .unwrap();
+        assert!(is_current_version(&current));
+    }
 
     /// Starts a real daemon in `$MUSTER_HOME` and returns; the caller checks that it
     /// outlives this process. Needs MUSTER_HOME and MUSTER_TMUX_SOCKET set.

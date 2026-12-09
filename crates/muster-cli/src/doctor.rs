@@ -128,9 +128,10 @@ pub async fn run() -> i32 {
             let info: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
             let pid = info["pid"].as_u64().unwrap_or(0);
             let alive = pid > 0 && unsafe { libc::kill(pid as i32, 0) == 0 };
+            let ver = info["version"].as_str().unwrap_or("unknown");
             let _ = writeln!(
                 out,
-                "daemon.json: pid {pid} ({}), port {}",
+                "daemon.json: pid {pid} ({}), port {}, version {ver}",
                 if alive { "running" } else { "not running" },
                 info["port"]
             );
