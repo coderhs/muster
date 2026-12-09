@@ -1,6 +1,6 @@
 # Rules for agents working on Muster
 
-Loaded by coding agents in every session (the repo root's `AGENTS.md` links here), so
+Loaded by coding agents in every session (`AGENTS.md` and `CLAUDE.md` in the repo root link here), so
 keep it short. How Muster integrates with each agent CLI is in `docs/AGENTS.md`; read it
 before changing or debugging an integration.
 
