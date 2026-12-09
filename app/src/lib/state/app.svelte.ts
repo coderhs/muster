@@ -31,6 +31,7 @@ import type {
   DaemonStatus,
 } from "../protocol/types";
 import type { Platform } from "../connection";
+import { countByProject } from "../tracker/tracker";
 
 export interface Toast {
   id: number;
@@ -122,11 +123,9 @@ export class AppState {
   columns = $derived(sortedColumns(this.board));
   byColumn = $derived(cardsByColumn(this.board));
   currentProject = $derived(this.projects.find((p) => p.id === this.currentProjectId) ?? null);
-  needsYouByProject = $derived.by(() => {
-    const m = new Map<Id, number>();
-    for (const c of Object.values(this.allCards)) if (c.status === "needs_you") m.set(c.projectId, (m.get(c.projectId) ?? 0) + 1);
-    return m;
-  });
+  needsYouByProject = $derived(countByProject(Object.values(this.allCards), "needs_you"));
+  /** Cards whose turn finished while nobody looked; opening a card reads it. */
+  finishedByProject = $derived(countByProject(Object.values(this.allCards), "finished"));
   agentsWithShell = $derived(
     this.agents.some((a) => a.id === "shell") ? this.agents : [...this.agents, SHELL_AGENT],
   );

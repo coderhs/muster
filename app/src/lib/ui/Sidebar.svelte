@@ -93,12 +93,13 @@
       {#each app.projects as p, i (p.id)}
         {@const c = colorOr(p.color, "#0a84ff")}
         {@const needs = app.needsYouByProject.get(p.id)}
+        {@const done = app.finishedByProject.get(p.id)}
         <li>
           <button
             class="tile"
             class:active={p.id === app.currentProjectId}
             style="--c:{c};--ink:{inkOn(c)}"
-            title="{p.name}{i < 9 ? ` (${keyText(`⌘${i + 1}`)})` : ''}{needs ? ` · ${needs} need you` : ''}"
+            title="{p.name}{i < 9 ? ` (${keyText(`⌘${i + 1}`)})` : ''}{needs ? ` · ${needs} need you` : ''}{done ? ` · ${done} finished, not seen` : ''}"
             aria-label={p.name}
             aria-current={p.id === app.currentProjectId ? "true" : undefined}
             onclick={() => {
@@ -113,6 +114,7 @@
           >
             {labels[i]}
             {#if needs}<span class="tneeds"></span>{/if}
+            {#if done}<span class="tdone"></span>{/if}
           </button>
         </li>
       {/each}
@@ -168,6 +170,11 @@
             <span class="name">{p.name}</span>
             {#if app.needsYouByProject.get(p.id)}
               <span class="needs" title="{app.needsYouByProject.get(p.id)} need you">{app.needsYouByProject.get(p.id)}</span>
+            {/if}
+            {#if app.finishedByProject.get(p.id)}
+              <span class="needs done" title="{app.finishedByProject.get(p.id)} finished, not seen yet"
+                >{app.finishedByProject.get(p.id)}</span
+              >
             {/if}
             {#if i < 9}<span class="hint">{keyText(`⌘${i + 1}`)}</span>{/if}
             <span
@@ -325,6 +332,17 @@
     background: var(--s-needs);
     border: 2px solid var(--bg-sidebar);
   }
+  /* Finished, not seen: bottom-right, so it never covers the needs-you dot. */
+  .tdone {
+    position: absolute;
+    bottom: -3px;
+    right: -3px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--s-done);
+    border: 2px solid var(--bg-sidebar);
+  }
   .rail .bottom {
     padding: 6px 0 10px;
     align-items: center;
@@ -393,6 +411,9 @@
     font-weight: 700;
     display: inline-grid;
     place-items: center;
+  }
+  .needs.done {
+    background: var(--s-done);
   }
   .hint {
     font-size: 11px;

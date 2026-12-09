@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Card } from "../protocol/types";
-import { groupCards, groupOf, timerLabel } from "./tracker";
+import { countByProject, groupCards, groupOf, timerLabel } from "./tracker";
 
 const card = (id: string, extra: Partial<Card>): Card => ({
   id,
@@ -55,5 +55,19 @@ describe("tracker", () => {
     expect(
       timerLabel(card("a", { status: "running", statusSince: now - 20_000, setup: { state: "running" } }), now),
     ).toBe("setting up 20s");
+  });
+});
+
+describe("countByProject", () => {
+  it("counts finished-but-unseen cards per project and skips projects with none", () => {
+    const cards = [
+      card("a", { projectId: "p1", status: "done" }),
+      card("b", { projectId: "p1", status: "idle", unread: true }),
+      card("c", { projectId: "p1", status: "idle" }),
+      card("d", { projectId: "p2", status: "needs_you", unread: true }),
+      card("e", { projectId: "p2", status: "running", unread: true }),
+    ];
+    expect([...countByProject(cards, "finished")]).toEqual([["p1", 2]]);
+    expect([...countByProject(cards, "needs_you")]).toEqual([["p2", 1]]);
   });
 });

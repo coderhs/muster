@@ -1,6 +1,6 @@
 // Tracker grouping: which sessions need attention, across all projects.
 
-import type { Card } from "../protocol/types";
+import type { Card, Id } from "../protocol/types";
 import { shortDuration } from "../ui/time";
 
 export type GroupKey = "needs_you" | "finished" | "running" | "idle" | "exited" | "draft";
@@ -86,4 +86,11 @@ export function groupCards(cards: Iterable<Card>): Group[] {
     list.sort(key === "needs_you" || key === "running" ? oldestFirst : newestFirst);
     return { key, label: GROUP_LABEL[key], cards: list, collapsedByDefault: key === "exited" || key === "draft" };
   });
+}
+
+/** How many cards of each project fall in tracker group `key`; projects with none are left out. */
+export function countByProject(cards: Iterable<Card>, key: GroupKey): Map<Id, number> {
+  const m = new Map<Id, number>();
+  for (const c of cards) if (groupOf(c) === key) m.set(c.projectId, (m.get(c.projectId) ?? 0) + 1);
+  return m;
 }
