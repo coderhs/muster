@@ -2,6 +2,12 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## v0.1.17 (2026-12-09)
+
+### New
+
+- **Project sidebar badge for finished unread cards.** Projects with finished cards you haven't opened yet now show a green count badge in the expanded sidebar and a bottom-right green dot on the collapsed project rail tile (without covering the red needs-you dot).
+
 ## v0.1.16 (2026-12-09)
 
 ### Fixes
