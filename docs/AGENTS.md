@@ -432,6 +432,13 @@ turn completed. Two runs: `opencode run` once, plus read-only `opencode api` que
   Each `PLANNER_RESPONSE` gives `model`, `input_tokens`, and `cache_read_tokens` (no
   context window is recorded locally, so the meter shows tokens). `USER_INPUT` and
   `PLANNER_RESPONSE` populate the Chat tab and turn status.
+- Antigravity executor/API errors (e.g. HTTP 404 `NOT_FOUND` on `streamGenerateContent`):
+  `[run]` (`agy` 1.5.27) writes a `step_type = 17` (`ERROR_MESSAGE`) row to
+  `~/.gemini/antigravity-cli/conversations/<id>.db` (`steps` table) and omits it from
+  `transcript.jsonl`. `Antigravity::turn_state` checks `conversations/<id>.db` (read-only)
+  when `transcript.jsonl` looks `InProgress` and returns `TurnState::Ended` if the latest
+  DB step is a newer `step_type = 17`, so Muster transitions the card to `done` and notifies
+  the user after terminal silence.
 - Antigravity questions: an `ask_question` call sets needs_you; the user answers in the
   card's terminal. [run] With `agy` 1.5.27, a `PreToolUse` hook in
   `~/.gemini/config/hooks.json` that matches `ask_question` (or `*`) and returns

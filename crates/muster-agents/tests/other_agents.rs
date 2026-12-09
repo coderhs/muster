@@ -520,6 +520,65 @@ fn antigravity_ask_question_needs_you_and_resumes() {
 }
 
 #[test]
+fn antigravity_executor_error_in_db_ends_turn() {
+    use std::io::Write;
+
+    let dir = std::env::temp_dir().join(format!("muster-agents-agy-err-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let conv_id = "00000000-0000-4000-8000-000000000002";
+    let logs_dir = dir.join("brain").join(conv_id).join(".system_generated").join("logs");
+    let convs_dir = dir.join("conversations");
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    std::fs::create_dir_all(&convs_dir).unwrap();
+    let transcript = logs_dir.join("transcript.jsonl");
+    let db_path = convs_dir.join(format!("{conv_id}.db"));
+
+    // Tool finished at step 2; then the next model call failed with HTTP 404 (step 3 in SQLite,
+    // omitted from transcript.jsonl).
+    let lines = [
+        r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nFix it.\n</USER_REQUEST>"}"#,
+        r#"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-medium","tool_calls":[{"name":"run_command","args":{"CommandLine":"git status"}}]}"#,
+        r#"{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","content":"clean"}"#,
+    ];
+    std::fs::write(&transcript, lines.join("\n") + "\n").unwrap();
+
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL, status integer NOT NULL);
+         INSERT INTO steps (idx, step_type, status) VALUES (0, 14, 3), (1, 15, 3), (2, 132, 3);",
+    )
+    .unwrap();
+
+    let agy = Antigravity { program: "agy".into(), home: dir.clone() };
+    let mut tracker = StatusTracker::new(0);
+    let (events, _) = agy.log_events("card-err", &transcript, 0).unwrap();
+    for ev in &events {
+        tracker.apply(ev);
+    }
+    assert_eq!(tracker.status, AgentStatus::Running);
+    // Still running before the error step is written.
+    assert_eq!(agy.turn_state(&transcript).unwrap(), TurnState::InProgress);
+
+    // Executor writes step_type=17 (ERROR_MESSAGE) at idx 3 without touching transcript.jsonl.
+    conn.execute("INSERT INTO steps (idx, step_type, status) VALUES (3, 17, 3)", []).unwrap();
+    assert_eq!(agy.turn_state(&transcript).unwrap(), TurnState::Ended);
+    tracker.apply_turn_state(TurnState::Ended, 100);
+    assert_eq!(tracker.status, AgentStatus::Done);
+
+    // If a new USER_INPUT is written to transcript.jsonl at step 4 before SQLite flushes step 4,
+    // the stale error at idx 3 must not end the new turn.
+    writeln!(
+        std::fs::OpenOptions::new().append(true).open(&transcript).unwrap(),
+        r#"{{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\ncontinue\n</USER_REQUEST>"}}"#
+    )
+    .unwrap();
+    assert_eq!(agy.turn_state(&transcript).unwrap(), TurnState::InProgress);
+
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn pi_session_log_model_usage_and_chat() {
     let dir = std::env::temp_dir().join(format!("muster-agents-pi-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

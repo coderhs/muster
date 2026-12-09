@@ -33,6 +33,10 @@ impl Default for Antigravity {
     }
 }
 
+/// Antigravity's internal step type for executor/API errors (e.g. HTTP 404 NOT_FOUND),
+/// written to `conversations/<id>.db` (`steps` table) but omitted from `transcript.jsonl`.
+const STEP_TYPE_ERROR_MESSAGE: i64 = 17;
+
 impl Antigravity {
     pub fn brain_dir(&self) -> PathBuf {
         self.home.join("brain")
@@ -44,6 +48,32 @@ impl Antigravity {
         }
         let p = self.brain_dir().join(session_id).join(".system_generated").join("logs").join("transcript.jsonl");
         p.is_file().then_some(p)
+    }
+
+    /// Latest `(idx, step_type)` from `conversations/<id>.db` (read-only), if present.
+    fn latest_db_step(&self, session_id: &str) -> Option<(i64, i64)> {
+        if session_id.is_empty() || session_id.contains('/') || session_id.contains('\\') || session_id.contains("..") {
+            return None;
+        }
+        let db_path = self.home.join("conversations").join(format!("{session_id}.db"));
+        if !db_path.is_file() {
+            return None;
+        }
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = rusqlite::Connection::open_with_flags(&db_path, flags).ok()?;
+        let _ = conn.busy_timeout(std::time::Duration::from_millis(50));
+        conn.query_row("SELECT idx, step_type FROM steps ORDER BY idx DESC LIMIT 1", [], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })
+        .ok()
+    }
+
+    /// True when `conversations/<id>.db` has a newer `ERROR_MESSAGE` step that is absent
+    /// from `transcript.jsonl` (meaning the executor aborted the turn with an API error).
+    fn ended_in_db_error(&self, transcript: &Path, transcript_last_idx: Option<i64>) -> bool {
+        let Some(sid) = conversation_id_from_path(transcript) else { return false };
+        let Some((db_idx, step_type)) = self.latest_db_step(&sid) else { return false };
+        step_type == STEP_TYPE_ERROR_MESSAGE && transcript_last_idx.is_none_or(|i| db_idx > i)
     }
 
     fn cmd(&self, spec: &LaunchSpec, mut args: Vec<String>) -> io::Result<CommandSpec> {
@@ -266,31 +296,40 @@ impl AgentAdapter for Antigravity {
 
     fn turn_state(&self, transcript: &Path) -> io::Result<TurnState> {
         let mut r = ReverseLines::open(transcript, None)?;
+        let mut last_idx: Option<i64> = None;
         while let Some((_, line)) = r.next_line()? {
             if r.bytes_read > chat::SCAN_BUDGET {
                 break;
             }
+            let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
+            if last_idx.is_none() {
+                last_idx = v.get("step_index").and_then(Value::as_i64);
+            }
             // Escape during a tool or question: the step is canceled and nothing follows it.
-            if contains(&line, b"\"CANCELED\"") {
-                let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
-                if v.get("status").and_then(Value::as_str) == Some("CANCELED") {
-                    return Ok(TurnState::Interrupted);
-                }
+            if v.get("status").and_then(Value::as_str) == Some("CANCELED") {
+                return Ok(TurnState::Interrupted);
             }
-            if contains(&line, b"\"PLANNER_RESPONSE\"") {
-                let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
-                if v.get("type").and_then(Value::as_str) != Some("PLANNER_RESPONSE") {
-                    continue;
+            match v.get("type").and_then(Value::as_str) {
+                Some("PLANNER_RESPONSE") => {
+                    let has_tools = v.get("tool_calls").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+                    let done = v.get("status").and_then(Value::as_str) == Some("DONE");
+                    if !has_tools && done {
+                        return Ok(TurnState::Ended);
+                    }
+                    return Ok(if self.ended_in_db_error(transcript, last_idx) {
+                        TurnState::Ended
+                    } else {
+                        TurnState::InProgress
+                    });
                 }
-                let has_tools = v.get("tool_calls").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
-                let done = v.get("status").and_then(Value::as_str) == Some("DONE");
-                return Ok(if !has_tools && done { TurnState::Ended } else { TurnState::InProgress });
-            }
-            if contains(&line, b"\"USER_INPUT\"") {
-                let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
-                if v.get("type").and_then(Value::as_str) == Some("USER_INPUT") {
-                    return Ok(TurnState::InProgress);
+                Some("USER_INPUT") => {
+                    return Ok(if self.ended_in_db_error(transcript, last_idx) {
+                        TurnState::Ended
+                    } else {
+                        TurnState::InProgress
+                    });
                 }
+                _ => {}
             }
         }
         Ok(TurnState::Unknown)
