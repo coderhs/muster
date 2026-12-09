@@ -7,6 +7,8 @@ Notable changes in each Muster release. Releases are on the [releases page](http
 ### New
 
 - **Rename with AI for Antigravity and Pi.** **Rename with AI** (in a card's title bar and right-click menu) now works on Antigravity and Pi cards too, running a one-shot print prompt with an excerpt of the conversation using the card's active model.
+- **Antigravity cards say when a question is waiting.** When Antigravity asks you a question, its card changes to **Needs you**. Open the card and answer in its terminal; the card then goes back to Running. Pressing Escape to cancel the question sets the card to Idle.
+  - If the question shows but Antigravity stays on "Waiting..." with nothing to pick, another app's hook is the likely cause. With `agy` 1.5.27, a `PreToolUse` hook in `~/.gemini/config/hooks.json` that answers `ask` for every tool stops the question picker from opening. Remove that entry and restart the card's session.
 
 ## v0.1.13 (2026-12-08)
 
