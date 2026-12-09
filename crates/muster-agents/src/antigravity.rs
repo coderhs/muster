@@ -270,6 +270,13 @@ impl AgentAdapter for Antigravity {
             if r.bytes_read > chat::SCAN_BUDGET {
                 break;
             }
+            // Escape during a tool or question: the step is canceled and nothing follows it.
+            if contains(&line, b"\"CANCELED\"") {
+                let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
+                if v.get("status").and_then(Value::as_str) == Some("CANCELED") {
+                    return Ok(TurnState::Interrupted);
+                }
+            }
             if contains(&line, b"\"PLANNER_RESPONSE\"") {
                 let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
                 if v.get("type").and_then(Value::as_str) != Some("PLANNER_RESPONSE") {
@@ -363,11 +370,19 @@ pub fn log_events_for_step(v: &Value) -> Vec<AgentEvent> {
             }
             let tools = v.get("tool_calls").and_then(Value::as_array);
             if let Some(calls) = tools.filter(|a| !a.is_empty()) {
+                let mut questions_out = Vec::new();
                 for call in calls {
                     let name = call.get("name").and_then(Value::as_str).unwrap_or("tool").to_string();
-                    let summary = tool_summary(&name, call.get("args"));
-                    out.push(AgentEvent::ToolStarted { tool: name, summary, tool_use_id: None });
+                    if name == "ask_question" {
+                        let questions = parse_ask_questions(call.get("args"));
+                        questions_out.push(AgentEvent::QuestionAsked { tool_use_id: None, questions });
+                    } else {
+                        let summary = tool_summary(&name, call.get("args"));
+                        out.push(AgentEvent::ToolStarted { tool: name, summary, tool_use_id: None });
+                    }
                 }
+                // Emit ask_question after any sibling tool calls so NeedsYou is the final state.
+                out.extend(questions_out);
             } else if v.get("status").and_then(Value::as_str) == Some("DONE") {
                 let last_message = v
                     .get("content")
@@ -378,12 +393,91 @@ pub fn log_events_for_step(v: &Value) -> Vec<AgentEvent> {
                 out.push(AgentEvent::TurnFinished { last_message, error: None, background_tasks: 0 });
             }
         }
+        "GENERIC" => {
+            let status = v.get("status").and_then(Value::as_str);
+            if matches!(status, Some("DONE" | "ERROR" | "CANCELED")) {
+                out.push(AgentEvent::ToolFinished {
+                    tool: "tool".into(),
+                    tool_use_id: None,
+                    ok: status == Some("DONE"),
+                    interrupted: status == Some("CANCELED"),
+                });
+            }
+        }
         _ => {}
     }
     out
 }
 
+/// Parse Antigravity's `ask_question` tool args (`args.questions` may be a JSON-encoded
+/// string or a JSON array of `{question, options, is_multi_select}`).
+fn parse_ask_questions(args: Option<&Value>) -> Vec<Question> {
+    let Some(raw) = args.and_then(|a| a.get("questions")) else {
+        return Vec::new();
+    };
+    let parsed;
+    let items = match raw {
+        Value::Array(arr) => arr,
+        Value::String(s) => {
+            let Ok(v) = serde_json::from_str::<Value>(s) else { return Vec::new() };
+            parsed = v;
+            let Some(arr) = parsed.as_array() else { return Vec::new() };
+            arr
+        }
+        _ => return Vec::new(),
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let question = item.get("question").and_then(Value::as_str)?.trim();
+            if question.is_empty() {
+                return None;
+            }
+            let header =
+                item.get("header").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            let multi_select = item
+                .get("is_multi_select")
+                .or_else(|| item.get("multiSelect"))
+                .or_else(|| item.get("multi_select"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let options = item
+                .get("options")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|opt| match opt {
+                    Value::String(s) => {
+                        let label = s.trim();
+                        (!label.is_empty()).then(|| QuestionOption { label: label.to_string(), description: None })
+                    }
+                    Value::Object(o) => {
+                        let label = o.get("label").and_then(Value::as_str)?.trim();
+                        if label.is_empty() {
+                            return None;
+                        }
+                        let description = o
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string);
+                        Some(QuestionOption { label: label.to_string(), description })
+                    }
+                    _ => None,
+                })
+                .collect();
+            Some(Question { question: question.to_string(), header, options, multi_select })
+        })
+        .collect()
+}
+
 fn tool_summary(name: &str, args: Option<&Value>) -> String {
+    if name == "ask_question" {
+        if let Some(q) = parse_ask_questions(args).first() {
+            return format!("{name}: {}", one_line(&q.question, 100));
+        }
+    }
     let Some(obj) = args.and_then(Value::as_object) else { return name.to_string() };
     let pick = |k: &str| obj.get(k).and_then(Value::as_str).map(unquote_arg).filter(|s| !s.is_empty());
     let detail = pick("CommandLine")

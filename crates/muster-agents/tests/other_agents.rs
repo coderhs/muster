@@ -437,6 +437,89 @@ fn antigravity_session_discovery_usage_and_chat() {
 }
 
 #[test]
+fn antigravity_ask_question_needs_you_and_resumes() {
+    use std::io::Write;
+
+    let dir = std::env::temp_dir().join(format!("muster-agents-agy-ask-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let conv_id = "00000000-0000-4000-8000-000000000001";
+    let logs_dir = dir.join("brain").join(conv_id).join(".system_generated").join("logs");
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    let transcript = logs_dir.join("transcript.jsonl");
+
+    let step0 = r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nWrite a README.\n</USER_REQUEST>"}"#;
+    let step1 = r#"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-medium","input_tokens":5000,"cache_read_tokens":10000,"tool_calls":[{"name":"ask_question","args":{"questions":"[{\"is_multi_select\":false,\"options\":[\"(Recommended) Quick start first\",\"Reference first\"],\"question\":\"How should the README be organized?\"},{\"is_multi_select\":true,\"options\":[\"Install\",\"Usage\"],\"question\":\"Which sections should it have?\"}]"}},{"name":"update_steps","args":{"steps":"[]"}}]}"#;
+    std::fs::write(&transcript, format!("{step0}\n{step1}\n")).unwrap();
+
+    let agy = Antigravity { program: "agy".into(), home: dir.clone() };
+    let mut tracker = StatusTracker::new(0);
+
+    // 1. ask_question transitions the card to NeedsYou (without an unclickable approval form).
+    let (events, off1) = agy.log_events("card-1", &transcript, 0).unwrap();
+    for ev in &events {
+        tracker.apply(ev);
+    }
+    assert_eq!(tracker.status, AgentStatus::NeedsYou);
+    let questions = events
+        .iter()
+        .find_map(|e| match &e.kind {
+            AgentEvent::QuestionAsked { questions, .. } => Some(questions),
+            _ => None,
+        })
+        .expect("ask_question emits QuestionAsked");
+    assert_eq!(questions.len(), 2);
+    assert_eq!(questions[0].question, "How should the README be organized?");
+    assert!(!questions[0].multi_select);
+    assert_eq!(questions[0].options.len(), 2);
+    assert_eq!(questions[0].options[0].label, "(Recommended) Quick start first");
+    assert_eq!(questions[1].question, "Which sections should it have?");
+    assert!(questions[1].multi_select);
+    // Quiet-time turn_state check must not clear NeedsYou while waiting.
+    assert_eq!(agy.turn_state(&transcript).unwrap(), TurnState::InProgress);
+    assert!(tracker.apply_turn_state(TurnState::InProgress, 100).is_empty());
+    assert_eq!(tracker.status, AgentStatus::NeedsYou);
+
+    // 2. Answering in the terminal appends a GENERIC step → immediately back to Running.
+    let step2 = r#"{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","content":"A1: (Recommended) Quick start first\nA2: Install"}"#;
+    writeln!(std::fs::OpenOptions::new().append(true).open(&transcript).unwrap(), "{step2}").unwrap();
+    let (events2, off2) = agy.log_events("card-1", &transcript, off1).unwrap();
+    assert!(events2.iter().any(|e| matches!(&e.kind, AgentEvent::ToolFinished { ok: true, .. })));
+    for ev in &events2 {
+        tracker.apply(ev);
+    }
+    assert_eq!(tracker.status, AgentStatus::Running);
+
+    // 3. Final PLANNER_RESPONSE finishes the turn → Done.
+    let step3 = r#"{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-medium","content":"README written."}"#;
+    writeln!(std::fs::OpenOptions::new().append(true).open(&transcript).unwrap(), "{step3}").unwrap();
+    let (events3, _) = agy.log_events("card-1", &transcript, off2).unwrap();
+    for ev in &events3 {
+        tracker.apply(ev);
+    }
+    assert_eq!(tracker.status, AgentStatus::Done);
+
+    // 4. Escape on a question cancels its step: the card must not stay in NeedsYou.
+    std::fs::write(&transcript, format!("{step0}\n{step1}\n")).unwrap();
+    let (events, off) = agy.log_events("card-1", &transcript, 0).unwrap();
+    for ev in &events {
+        tracker.apply(ev);
+    }
+    assert_eq!(tracker.status, AgentStatus::NeedsYou);
+    let canceled =
+        r#"{"step_index":2,"source":"MODEL","type":"GENERIC","status":"CANCELED","content":"Step was canceled"}"#;
+    writeln!(std::fs::OpenOptions::new().append(true).open(&transcript).unwrap(), "{canceled}").unwrap();
+    let (events, _) = agy.log_events("card-1", &transcript, off).unwrap();
+    for ev in &events {
+        tracker.apply(ev);
+    }
+    assert_eq!(agy.turn_state(&transcript).unwrap(), TurnState::Interrupted);
+    tracker.apply_turn_state(TurnState::Interrupted, 200);
+    assert_eq!(tracker.status, AgentStatus::Idle);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn pi_session_log_model_usage_and_chat() {
     let dir = std::env::temp_dir().join(format!("muster-agents-pi-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

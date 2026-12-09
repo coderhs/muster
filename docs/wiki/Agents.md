@@ -11,7 +11,7 @@ exposes.
 | Start with a prompt | yes | yes | yes | yes | yes | yes | yes | yes | command |
 | Resume | yes | yes | yes | yes | yes | yes | yes | yes | – |
 | Status from | hooks | its session log | hooks | terminal activity and its local API | terminal activity | its session log | terminal activity | its session log | terminal activity |
-| "Needs you" | yes | no | at startup only | no | no | no | no | no | – |
+| "Needs you" | yes | no | at startup only | no | no | questions (`ask_question`) | no | no | – |
 | Answer approvals from the card | yes | no | no | no | no | no | no | no | – |
 | Chat view | yes | yes | text only | yes | no | yes | no | yes | – |
 | Context meter | yes | yes | tokens | tokens | no | tokens | no | yes | – |

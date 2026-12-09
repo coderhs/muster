@@ -18,7 +18,7 @@ readers) and `crates/muster-hook` (the forwarder binary). The crate docs in
 | Muster picks the session id | [run] `--session-id` | no; found from rollout [run] | possible (`create-chat`) [run], not used | [run] `--session` | `--session-id` from help | no; found from `conversation_summaries.db` / `history.jsonl` [run] |
 | Resume | [run] | `codex resume <id>` from help | [run] `--resume <id>` | `--session <id>` from help | `--resume` from help | `--conversation <id>` from help |
 | Status source | hooks via `--settings` [run] | rollout log [run] | hooks via `--plugin-dir` [run] | CLI API polling [run] | terminal | transcript log [run] |
-| needs_you (approvals/questions) | [run] | not visible | not visible | not wired | no (idle when quiet) | not visible |
+| needs_you (approvals/questions) | [run] | not visible | not visible | not wired | no (idle when quiet) | questions (`ask_question`) [run] |
 | Answer approvals from the board | [run] incl. questions, plans | no | no (see Cursor) | documented, not wired | no | no |
 | Per-launch instructions | [run] | [run] (prompt input) | [run] (manual plugin) | no flag | no | no |
 | Chat transcript | [run] | [run] (log format) | [run] (text only) | [run] (API JSON) | no | [run] |
@@ -432,6 +432,14 @@ turn completed. Two runs: `opencode run` once, plus read-only `opencode api` que
   Each `PLANNER_RESPONSE` gives `model`, `input_tokens`, and `cache_read_tokens` (no
   context window is recorded locally, so the meter shows tokens). `USER_INPUT` and
   `PLANNER_RESPONSE` populate the Chat tab and turn status.
+- Antigravity questions: an `ask_question` call sets needs_you; the user answers in the
+  card's terminal. [run] With `agy` 1.5.27, a `PreToolUse` hook in
+  `~/.gemini/config/hooks.json` that matches `ask_question` (or `*`) and returns
+  `{"decision":"ask"}` breaks this: the call becomes a permission prompt (auto-approved
+  under `always-proceed`), the question picker never opens and `agy` stays on
+  "Waiting...". Other terminal apps install such hooks for status. 1.5.26 ignored the
+  decision for this tool. `permissions.allow` rules passed with `--settings` do not help;
+  the hook has to stop matching `ask_question` or be disabled.
 - Gemini uses terminal-activity status (`StatusSource::Terminal`).
 
 ## Qwen Code (`qwen`) and Pi (`pi` 1.7.0)
