@@ -2,13 +2,46 @@
   import { focusOnMount } from "./actions";
   import { tick } from "svelte";
   import type { Card, ColumnCategory, Id } from "../protocol/types";
-  import { neighboursAt } from "../board/board";
+  import { blocksOf, dropUnits, groupsOf, neighboursAt } from "../board/board";
   import { useApp } from "../state/context";
   import CardFace from "./CardFace.svelte";
   import ColumnHeader from "./ColumnHeader.svelte";
   import Icon from "./Icon.svelte";
 
   const app = useApp();
+
+  // ---------- linked card groups ----------
+  const groups = $derived(groupsOf(app.links, app.board.cards));
+  let hovered = $state<Id | null>(null);
+
+  const blocks = (columnId: Id, list: Card[], keep?: Id) =>
+    blocksOf(list, groups, (g) => app.openStacks.has(`${columnId}:${g}`), app.selectedCardId, keep);
+  const units = (columnId: Id, moving: Card) =>
+    dropUnits(blocks(columnId, app.byColumn.get(columnId) ?? []), groups.get(moving.id)?.id);
+  const shownIn = (columnId: Id) => blocks(columnId, app.byColumn.get(columnId) ?? []).flatMap((b) => b.shown);
+
+  function toggleStack(key: string) {
+    const next = new Set(app.openStacks);
+    if (!next.delete(key)) next.add(key);
+    app.openStacks = next;
+  }
+
+  function hover(e: Event) {
+    // A touch screen never "leaves", so a tap would keep the board dimmed.
+    if (matchMedia("(hover: none)").matches) return;
+    const id = (e.target as HTMLElement).closest<HTMLElement>("[data-card-id]")?.dataset.cardId;
+    hovered = (id && groups.get(id)?.id) || null;
+  }
+
+  /** Move a card before the drop place at `index`, counted without the card itself. */
+  function moveTo(card: Card, columnId: Id, index: number) {
+    const without = (app.byColumn.get(columnId) ?? []).filter((c) => c.id !== card.id);
+    const group = groups.get(card.id)?.id;
+    const target = dropUnits(blocks(columnId, without, group), group)[index]?.[0];
+    const at = target ? without.findIndex((c) => c.id === target.id) : without.length;
+    const { before, after } = neighboursAt(without, at, card.id);
+    return app.moveCard(card.id, columnId, before, after);
+  }
 
   // ---------- drag and drop (pointer events: works with mouse, pen and touch) ----------
   interface Drag {
@@ -99,9 +132,7 @@
       return;
     }
     const colId = over.dataset.colId!;
-    const items = [...over.querySelectorAll<HTMLElement>("[data-card-id]")].filter(
-      (x) => x.dataset.cardId !== drag!.card.id,
-    );
+    const items = [...over.querySelectorAll<HTMLElement>("[data-unit]")];
     let index = items.length;
     for (let i = 0; i < items.length; i++) {
       const r = items[i].getBoundingClientRect();
@@ -141,12 +172,9 @@
     const d = drag;
     endDrag();
     if (!d.active || !d.overCol) return;
-    const list = app.byColumn.get(d.overCol) ?? [];
-    const current = list.findIndex((c) => c.id === d.card.id);
-    const without = list.filter((c) => c.id !== d.card.id);
+    const current = units(d.overCol, d.card).findIndex((u) => u.some((c) => c.id === d.card.id));
     if (d.overCol === d.card.columnId && current === d.index) return;
-    const { before, after } = neighboursAt(without, d.index, d.card.id);
-    void app.moveCard(d.card.id, d.overCol, before, after);
+    void moveTo(d.card, d.overCol, d.index);
   }
 
   function onDragKey(e: KeyboardEvent) {
@@ -268,14 +296,14 @@
   function locate(id: Id | null): { col: number; row: number } | null {
     if (!id) return null;
     for (let c = 0; c < app.columns.length; c++) {
-      const row = (app.byColumn.get(app.columns[c].id) ?? []).findIndex((x) => x.id === id);
+      const row = shownIn(app.columns[c].id).findIndex((x) => x.id === id);
       if (row >= 0) return { col: c, row };
     }
     return null;
   }
 
   function cardAt(col: number, row: number): Card | null {
-    const list = app.byColumn.get(app.columns[col]?.id) ?? [];
+    const list = shownIn(app.columns[col]?.id);
     if (!list.length) return null;
     return list[Math.max(0, Math.min(row, list.length - 1))];
   }
@@ -317,12 +345,11 @@
     if (!at) return;
     const card = cardAt(at.col, at.row)!;
     if (dr) {
-      const list = app.byColumn.get(app.columns[at.col].id) ?? [];
-      const target = at.row + dr;
-      if (target < 0 || target >= list.length) return;
-      const without = list.filter((c) => c.id !== card.id);
-      const { before, after } = neighboursAt(without, target, card.id);
-      void app.moveCard(card.id, card.columnId, before, after).then(() => select(card.id));
+      const columnId = app.columns[at.col].id;
+      const places = units(columnId, card);
+      const target = places.findIndex((u) => u.some((c) => c.id === card.id)) + dr;
+      if (target < 0 || target >= places.length) return;
+      void moveTo(card, columnId, target).then(() => select(card.id));
     } else {
       const col = app.columns[at.col + dc];
       if (!col) return;
@@ -336,7 +363,7 @@
     if (e.defaultPrevented || app.openCardId || app.newCard || app.quick || app.projectSettings || app.shortcutsOpen || app.settingsOpen || app.searchOpen || app.fileView || drag) return;
     const t = e.target as HTMLElement;
     if (t.closest("input, textarea, select, [contenteditable], [role=dialog], [role=menu]")) return;
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || (e.key === "Enter" && t.closest(".stack-head"))) return;
     const k = e.key;
     const shift = e.shiftKey;
     const map: Record<string, [number, number]> = {
@@ -408,12 +435,15 @@
 
 <svelte:window onkeydown={onKey} />
 
-<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-<div class="board" bind:this={boardEl} class:dragging={drag?.active || colDrag?.active} onclickcapture={onClickCapture}>
+<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events, a11y_mouse_events_have_key_events -->
+<div class="board" onmouseover={hover} onfocusin={hover} onmouseleave={() => (hovered = null)} bind:this={boardEl} class:dragging={drag?.active || colDrag?.active} onclickcapture={onClickCapture}>
   {#each app.columns as column, ci (column.id)}
     {@const cards = app.byColumn.get(column.id) ?? []}
     {@const visible = drag?.active ? cards.filter((c) => c.id !== drag?.card.id) : cards}
     {@const dropHere = !!drag?.active && drag.overCol === column.id}
+    {@const movingGroup = drag?.active ? groups.get(drag.card.id)?.id : undefined}
+    {@const shownBlocks = blocks(column.id, visible, movingGroup)}
+    {@const places = dropUnits(shownBlocks, movingGroup)}
     {#if colMarker === ci}<div class="col-marker"></div>{/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <section
@@ -425,23 +455,63 @@
     >
       <ColumnHeader {column} count={cards.length} index={ci} total={app.columns.length} />
       <div class="cards" role="listbox" aria-label={column.title}>
-        {#each visible as card, i (card.id)}
-          {#if dropHere && drag?.index === i}
-            <div class="placeholder" style="height:{drag.h}px"></div>
+        {#each shownBlocks as block (block.key)}
+          {@const mates = block.key === movingGroup}
+          {@const own = mates && !!block.stack && block.open}
+          {@const atEnd = dropHere && mates && drag!.index >= places.length}
+          {#if dropHere && !own && places[drag!.index]?.[0].id === block.cards[0].id}
+            <div class="placeholder" style="height:{drag!.h}px"></div>
           {/if}
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="slot" onpointerdown={(e) => onCardPointerDown(e, card)}>
-            <CardFace
-              {card}
-              agent={app.agent(card.agentId)}
-              selected={app.selectedCardId === card.id}
-              onselect={() => void select(card.id)}
-              onopen={() => open(card)}
-              onstart={() => void app.startCard(card.id).catch(() => {})}
-            />
+          <div
+            class="block"
+            class:stack={block.stack && !block.open}
+            class:group={block.stack && block.open}
+            style:--g={groups.get(block.cards[0].id)?.color}
+            data-unit={!own && places.some((u) => u[0].id === block.cards[0].id) ? "" : undefined}
+          >
+            {#if block.stack}
+              {@const key = `${column.id}:${block.stack.id}`}
+              <button class="stack-head" aria-expanded={block.open} onclick={() => toggleStack(key)}>
+                <i></i>
+                <span>{block.open ? "▾" : "▸"}</span>
+                <span class="name">{block.stack.title}</span>
+                <span class="sum">
+                  {#each block.cards as c (c.id)}<span class="dot s-{c.status}" title="{c.title}: {c.status.replace('_', ' ')}"></span>{/each}
+                  {block.cards.length}
+                </span>
+              </button>
+            {/if}
+            {#each block.shown as card (card.id)}
+              {#if dropHere && own && places[drag!.index]?.[0].id === card.id}
+                <div class="placeholder" style="height:{drag!.h}px"></div>
+              {/if}
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div
+                class="slot"
+                class:linked={groups.has(card.id)}
+                class:dim={hovered && !drag?.active && groups.get(card.id)?.id !== hovered}
+                data-unit={own ? "" : undefined}
+                onpointerdown={(e) => onCardPointerDown(e, card)}
+              >
+                <CardFace
+                  {card}
+                  agent={app.agent(card.agentId)}
+                  selected={app.selectedCardId === card.id}
+                  onselect={() => void select(card.id)}
+                  onopen={() => open(card)}
+                  onstart={() => void app.startCard(card.id).catch(() => {})}
+                />
+              </div>
+            {/each}
+            {#if atEnd && own}
+              <div class="placeholder" style="height:{drag!.h}px"></div>
+            {/if}
           </div>
+          {#if atEnd && !own}
+            <div class="placeholder" style="height:{drag!.h}px"></div>
+          {/if}
         {/each}
-        {#if dropHere && drag && drag.index >= visible.length}
+        {#if dropHere && drag && drag.index >= places.length && !shownBlocks.some((b) => b.key === movingGroup)}
           <div class="placeholder" style="height:{drag.h}px"></div>
         {/if}
         {#if !cards.length && !(drag?.active && drag.overCol === column.id)}
@@ -533,6 +603,99 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+  }
+  .block {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .group {
+    padding: 3px;
+    border: 1px solid color-mix(in srgb, var(--g) 70%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--g) 6%, transparent);
+  }
+  /* The edges of the cards underneath a closed stack. */
+  .stack {
+    margin-bottom: 8px;
+  }
+  .stack .slot :global(.card:not(.selected)) {
+    box-shadow:
+      0 4px 0 -1px var(--bg-card),
+      0 5px 0 -1px var(--g),
+      0 9px 0 -3px var(--bg-card),
+      0 10px 0 -3px var(--g);
+  }
+  .stack-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 600;
+    text-align: left;
+  }
+  .stack-head i {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: var(--g);
+  }
+  .stack-head .name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sum {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    font-weight: 400;
+    color: var(--text-2);
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--s-idle);
+  }
+  .dot.s-running {
+    background: var(--s-running);
+  }
+  .dot.s-needs_you {
+    background: var(--s-needs);
+  }
+  .dot.s-done {
+    background: var(--s-done);
+  }
+  .dot.s-exited {
+    background: var(--s-exited);
+  }
+  .slot {
+    position: relative;
+    transition: opacity 0.12s;
+  }
+  .slot.dim {
+    opacity: 0.35;
+  }
+  .slot.linked::after {
+    content: "";
+    position: absolute;
+    left: 1px;
+    top: 7px;
+    bottom: 7px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--g);
+    pointer-events: none;
   }
   .placeholder {
     flex: none;

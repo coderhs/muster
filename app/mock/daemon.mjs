@@ -287,6 +287,7 @@ function seed() {
   d.model = "Opus 5.5";
   seedTranscript(r, 130);
   links.add(linkKey(r.id, n.id));
+  links.add(linkKey(r.id, d.id));
   // A session cut off by a reboot: offers Restore.
   Object.assign(mk(doing, "Investigate memory growth in the daemon", "claude", { branch: "fix/mem" }), {
     status: "exited",

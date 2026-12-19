@@ -172,3 +172,97 @@ export function neighboursAt(list: Card[], index: number, movingId: Id): { befor
   const i = Math.max(0, Math.min(index, rest.length));
   return { before: rest[i]?.id, after: rest[i - 1]?.id };
 }
+
+// ---------- linked card groups ----------
+
+export interface Group {
+  /** Id of the group's oldest card. */
+  id: Id;
+  title: string;
+  color: string;
+}
+
+// Hues that do not already mean a status.
+const GROUP_COLORS = ["#bf5af2", "#ac8e68", "#ff375f", "#ffd60a", "#5e5ce6"];
+
+/** The group of every card linked, directly or through others, to another card of this board. */
+export function groupsOf(links: Iterable<string>, cards: Record<Id, Card>): Map<Id, Group> {
+  const near = new Map<Id, Id[]>();
+  for (const k of links) {
+    const [a, b] = k.split("|");
+    if (!cards[a] || !cards[b]) continue;
+    for (const [x, y] of [[a, b], [b, a]]) near.set(x, [...(near.get(x) ?? []), y]);
+  }
+  const out = new Map<Id, Group>();
+  const seen = new Set<Id>();
+  for (const start of near.keys()) {
+    if (seen.has(start)) continue;
+    seen.add(start);
+    const members = [start];
+    for (let i = 0; i < members.length; i++) {
+      for (const n of near.get(members[i])!) {
+        if (!seen.has(n)) {
+          seen.add(n);
+          members.push(n);
+        }
+      }
+    }
+    const root = members.map((id) => cards[id]).sort((a, b) => a.createdAt - b.createdAt || cmp(a.id, b.id))[0];
+    const hash = [...root.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0);
+    const group = { id: root.id, title: root.title || "Untitled", color: GROUP_COLORS[hash % GROUP_COLORS.length] };
+    for (const id of members) out.set(id, group);
+  }
+  return out;
+}
+
+export interface Block {
+  /** Stable render key. */
+  key: string;
+  /** Set when two or more cards of a group share the column. */
+  stack?: Group;
+  open: boolean;
+  cards: Card[];
+  /** The cards on screen: all of them, or one for a closed stack. */
+  shown: Card[];
+}
+
+/** A column's cards with each group gathered at the place of its first card. */
+export function blocksOf(
+  list: Card[],
+  groups: Map<Id, Group>,
+  isOpen: (groupId: Id) => boolean,
+  selected: Id | null,
+  /** Group of a card being dragged: its stack stays one while a member is lifted out. */
+  keep?: Id,
+): Block[] {
+  const byKey = new Map<string, Card[]>();
+  for (const c of list) {
+    const key = groups.get(c.id)?.id ?? c.id;
+    const members = byKey.get(key);
+    if (members) members.push(c);
+    else byKey.set(key, [c]);
+  }
+  return [...byKey].map(([key, cards]) => {
+    const stack = cards.length > 1 || key === keep ? groups.get(cards[0].id) : undefined;
+    const open = !!stack && isOpen(stack.id);
+    // A closed stack shows the selected card, else the one that wants attention most.
+    const lead = () =>
+      cards.find((c) => c.id === selected) ??
+      cards.find((c) => c.status === "needs_you") ??
+      cards.find((c) => c.failedExit) ??
+      cards.find((c) => c.unread) ??
+      cards[0];
+    return { key, stack, open, cards, shown: !stack || open ? cards : [lead()] };
+  });
+}
+
+/**
+ * The places a card can be dropped before (or after the last of). A card stays with its
+ * group, so a column holding group-mates offers only places among them. Otherwise a
+ * stack counts as one place, so nothing lands in the middle of it.
+ */
+export function dropUnits(blocks: Block[], movingGroup: Id | undefined): Card[][] {
+  const own = movingGroup ? blocks.find((b) => b.key === movingGroup) : undefined;
+  if (own) return own.stack && own.open ? own.cards.map((c) => [c]) : [own.cards];
+  return blocks.map((b) => b.cards);
+}

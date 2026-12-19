@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { Card, Column, Project } from "../protocol/types";
 import {
   beginMove,
+  blocksOf,
+  dropUnits,
+  groupsOf,
   cardChanged,
   cardsByColumn,
   columnChanged,
@@ -177,5 +180,41 @@ describe("board reducer", () => {
     expect(neighboursAt(list, 1, "m")).toEqual({ before: "y", after: "x" });
     expect(neighboursAt(list, 2, "m")).toEqual({ before: undefined, after: "y" });
     expect(neighboursAt([], 0, "m")).toEqual({ before: undefined, after: undefined });
+  });
+});
+
+describe("linked card groups", () => {
+  const list = [
+    card("x", "a", "a", { createdAt: 2 }),
+    card("y", "a", "b"),
+    card("z", "a", "c", { createdAt: 1, status: "needs_you" }),
+    card("w", "a", "d", { createdAt: 3 }),
+  ];
+  const cards = Object.fromEntries(list.map((c) => [c.id, c]));
+  // x - w - z form one chain; the link to a card that is not on the board is ignored.
+  const groups = groupsOf(["w|x", "w|z", "gone|y"], cards);
+
+  it("joins linked cards and names the group after its oldest one", () => {
+    expect([...groups.keys()].sort()).toEqual(["w", "x", "z"]);
+    expect(groups.get("x")).toBe(groups.get("z"));
+    expect(groups.get("x")!.id).toBe("z");
+  });
+
+  it("gathers a group at its first card and shows the one that needs you", () => {
+    const blocks = blocksOf(list, groups, () => false, null);
+    expect(blocks.map((b) => b.cards.map((c) => c.id))).toEqual([["x", "z", "w"], ["y"]]);
+    expect(blocks[0].shown.map((c) => c.id)).toEqual(["z"]);
+    expect(blocksOf(list, groups, () => false, "w")[0].shown.map((c) => c.id)).toEqual(["w"]);
+    expect(blocksOf(list, groups, () => true, null)[0].shown).toHaveLength(3);
+  });
+
+  it("keeps a card with its group and others out of a stack", () => {
+    const blocks = blocksOf(list, groups, () => true, null);
+    expect(dropUnits(blocks, undefined).map((u) => u[0].id)).toEqual(["x", "y"]);
+    expect(dropUnits(blocks, "z").map((u) => u[0].id)).toEqual(["x", "z", "w"]);
+    // With one mate left behind by a drag, the stack stays one and offers its ends.
+    const lifted = blocksOf(list.filter((c) => c.id === "x" || c.id === "y"), groups, () => true, null, "z");
+    expect(lifted[0].stack?.id).toBe("z");
+    expect(dropUnits(lifted, "z").map((u) => u[0].id)).toEqual(["x"]);
   });
 });

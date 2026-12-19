@@ -94,6 +94,8 @@ export class AppState {
   settingsOpen = $state(false);
   /** Undirected card links, keyed "a|b" with a < b. */
   links = $state.raw<Set<string>>(new Set());
+  /** Stacks of linked cards the user expanded, keyed "columnId:groupId". */
+  openStacks = $state.raw<Set<string>>(new Set());
   stats = $state.raw<Map<Id, ProcStats>>(new Map());
   statsTotal = $state.raw<ProcStats | null>(null);
   statsDaemon = $state.raw<ProcStats | null>(null);
