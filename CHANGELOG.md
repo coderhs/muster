@@ -2,6 +2,12 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## v0.1.18 (2026-12-19)
+
+### New
+
+- **Linked cards are grouped on the board.** Cards linked to each other, directly or through other cards, share a color stripe, and hovering one highlights the group. Group members in the same column fold into a stack that you click to open; a closed stack shows the card that needs you. Within a column a card stays in its stack: drag it to another column to move it alone.
+
 ## v0.1.17 (2026-12-09)
 
 ### New
