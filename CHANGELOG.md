@@ -2,6 +2,17 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## v0.1.19 (2026-12-19)
+
+### New
+
+- **Resize board columns.** Drag a column's right edge to make it wider or narrower; double-click the edge to reset it. The width is remembered.
+- **Rename, recolor or delete a card group.** Use the pencil on a stack, or right-click a grouped card and choose **Group…**. Deleting a group asks first, then deletes all of its cards and ends their sessions.
+
+### Fixes
+
+- **Long card text no longer stretches a column.**
+
 ## v0.1.18 (2026-12-19)
 
 ### New
