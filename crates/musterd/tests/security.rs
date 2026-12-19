@@ -126,6 +126,12 @@ async fn card_tokens_are_scoped_to_their_card() {
     assert_eq!(n["text"], "B-NOTES");
     k.call("card.update", json!({"id": a, "notes": "mine"})).await.unwrap();
     k.call("card.move", json!({"id": a, "columnId": col})).await.unwrap();
+    // Naming a group is the user's to do.
+    let named = json!({"id": a, "groupTitle": "Release", "groupColor": "#ff375f"});
+    let e = k.call("card.update", named.clone()).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Unauthorized);
+    let got = c.call("card.update", named).await.unwrap();
+    assert_eq!((&got["card"]["groupTitle"], &got["card"]["groupColor"]), (&json!("Release"), &json!("#ff375f")));
     k.call("message.send", json!({"cardId": b, "text": "hi"})).await.unwrap();
     let board = k.call("board.get", json!({"projectId": pid})).await.unwrap();
     assert_eq!(board["cards"].as_array().unwrap().len(), 2, "only A and its linked card");

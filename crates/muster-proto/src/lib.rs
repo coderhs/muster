@@ -299,6 +299,11 @@ pub struct Card {
     pub priority: Option<Priority>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due_at: Option<i64>,
+    /// Name and color the user gave the group of linked cards this card belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session_id: Option<String>,
     pub status: CardStatus,
@@ -1365,6 +1370,10 @@ pub struct CardUpdateParams {
     pub priority: Option<Option<Priority>>,
     #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     pub due_at: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub group_title: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub group_color: Option<Option<String>>,
     /// `true` hands the title back to the daemon. Setting `title` makes it `false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_auto: Option<bool>,
@@ -2234,6 +2243,8 @@ mod tests {
             notes: None,
             priority: None,
             due_at: None,
+            group_title: None,
+            group_color: None,
             agent_session_id: None,
             status: CardStatus::NeedsYou,
             status_since: 1,

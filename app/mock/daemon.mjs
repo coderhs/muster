@@ -1109,7 +1109,7 @@ const handlers = {
       card.notesEditedBy = authorOf(params.fromCardId);
       card.notesEditedAt = now();
     }
-    for (const k of ["title", "prompt", "notes", "priority", "dueAt"]) {
+    for (const k of ["title", "prompt", "notes", "priority", "dueAt", "groupTitle", "groupColor"]) {
       if (params[k] !== undefined) card[k] = params[k];
     }
     if (params.title !== undefined) card.titleAuto = false;

@@ -200,6 +200,12 @@ describe("linked card groups", () => {
     expect(groups.get("x")!.id).toBe("z");
   });
 
+  it("takes the name and color the user gave, from whichever member holds them", () => {
+    const named = { ...cards, w: { ...cards.w, groupTitle: "Release", groupColor: "#ff375f" } };
+    const g = groupsOf(["w|x", "w|z"], named).get("x")!;
+    expect([g.id, g.title, g.color, g.members]).toEqual(["z", "Release", "#ff375f", ["z", "x", "w"]]);
+  });
+
   it("gathers a group at its first card and shows the one that needs you", () => {
     const blocks = blocksOf(list, groups, () => false, null);
     expect(blocks.map((b) => b.cards.map((c) => c.id))).toEqual([["x", "z", "w"], ["y"]]);

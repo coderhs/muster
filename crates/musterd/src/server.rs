@@ -593,6 +593,8 @@ async fn handle(ctx: &mut Ctx, req_id: u64, m: Method) -> Result<Reply> {
                     notes: p.notes,
                     priority: p.priority,
                     due_at: p.due_at,
+                    group_title: p.group_title,
+                    group_color: p.group_color,
                     title_auto: p.title_auto,
                     keep_running: p.keep_running,
                     editor: Some(editor),
@@ -924,6 +926,8 @@ fn restrict(st: &State, me: &str, hash: &str, m: Method) -> Result<Restricted> {
                 || p.prompt.is_some()
                 || p.priority.is_some()
                 || p.due_at.is_some()
+                || p.group_title.is_some()
+                || p.group_color.is_some()
                 || p.title_auto.is_some()
             {
                 return Err(refuse("changing anything but the card's notes"));

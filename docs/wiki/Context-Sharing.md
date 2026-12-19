@@ -15,6 +15,9 @@ Hover a card to highlight its group. Group members in the same column fold into 
 stack; click its header to expand it. Within a column a card stays in its stack. Drag it
 to another column to move it alone, or unlink it.
 
+To name a group, change its color or delete all its cards, use the pencil on a stack or
+**Group…** in a linked card's right-click menu.
+
 ## What a linked agent can read
 
 | Kind | Contents |

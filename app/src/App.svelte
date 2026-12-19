@@ -13,6 +13,7 @@
   import ShortcutSheet from "./lib/ui/ShortcutSheet.svelte";
   import CardMenu from "./lib/ui/CardMenu.svelte";
   import DeleteCardDialog from "./lib/ui/DeleteCardDialog.svelte";
+  import GroupDialog from "./lib/ui/GroupDialog.svelte";
   import LinkPicker from "./lib/ui/LinkPicker.svelte";
   import CardModal from "./lib/ui/CardModal.svelte";
   import NewCardDialog from "./lib/ui/NewCardDialog.svelte";
@@ -257,6 +258,10 @@
 
 {#if app.deletingCard}
   <DeleteCardDialog />
+{/if}
+
+{#if app.editingGroup}
+  <GroupDialog />
 {/if}
 
 {#if app.linking}

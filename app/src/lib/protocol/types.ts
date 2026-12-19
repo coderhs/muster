@@ -47,6 +47,9 @@ export interface Card {
   notes?: string | null;
   priority?: Priority | null;
   dueAt?: number | null;
+  /** Name and color the user gave this card's group of linked cards. */
+  groupTitle?: string | null;
+  groupColor?: string | null;
   agentSessionId?: string | null;
   status: CardStatus;
   statusSince: number;
@@ -358,6 +361,8 @@ export interface Methods {
       notes?: string;
       priority?: Priority | null;
       dueAt?: number | null;
+      groupTitle?: string | null;
+      groupColor?: string | null;
       titleAuto?: boolean;
       keepRunning?: boolean;
     },

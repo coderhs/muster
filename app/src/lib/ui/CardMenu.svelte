@@ -4,6 +4,7 @@
   import Icon from "./Icon.svelte";
   import AgentMark from "./AgentMark.svelte";
   import { aiRename, requestAiRename } from "./aiRename";
+  import { groupsOf } from "../board/board";
 
   const app = useApp();
   // Captured once: the menu closes (and app.cardMenu becomes null) before actions run.
@@ -37,6 +38,9 @@
       <button class="mi" onclick={() => act(() => app.startCard(card.id))}><Icon name="play" size={14} />Start</button>
     {/if}
     <button class="mi" onclick={() => act(() => (app.linking = { cardId: card.id, anchor: m.anchor }))}><Icon name="link" size={14} />Link to card…</button>
+    {#if groupsOf(app.links, app.board.cards).has(card.id)}
+      <button class="mi" onclick={() => act(() => (app.editingGroup = card.id))}><Icon name="pencil" size={14} />Group…</button>
+    {/if}
     {#if rename.offered}
       <button class="mi" disabled={!!rename.blocked} title={rename.blocked} onclick={() => act(() => requestAiRename(app, card.id))}><Icon name="pencil" size={14} />Rename with AI</button>
     {/if}

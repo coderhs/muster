@@ -6,7 +6,8 @@ A **project** is a folder on disk. Each project has its own board. A new project
 four columns: To Do, In Progress, Review and Done. Review is for work an agent has
 finished and you have not looked at yet. Columns can be added, renamed, recoloured
 and reordered. Cards are moved by dragging. A project made before the Review column
-existed keeps its columns; add one from the board if you want it.
+existed keeps its columns; add one from the board if you want it. Drag a column's right
+edge to change its width on this device; double-click the edge to reset it.
 
 Moving a card between columns never starts or stops its session. Columns describe
 your work; the card's **status** describes the agent.

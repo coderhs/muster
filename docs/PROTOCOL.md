@@ -62,7 +62,7 @@ Agent    {id, label, color, installed}
 | `column.sortCards` | `{id, by}` | `{cards}`: sorts the cards once and returns those that moved |
 | `column.delete` | `{id, moveCardsTo}` | `{}` |
 | `card.create` | `{projectId, columnId, title?, agentId, cwd?, prompt?, start?: bool, worktree?: {branch}, resumeSessionId?, model?}` | `{card}` |
-| `card.update` | `{id, title?, prompt?, notes?, priority?, dueAt?}` | `{card}` |
+| `card.update` | `{id, title?, prompt?, notes?, priority?, dueAt?, groupTitle?, groupColor?}` | `{card}` |
 | `card.move` | `{id, columnId, before?: cardId, after?: cardId}` | `{card}` (daemon computes `rank`) |
 | `card.delete` | `{id, killSession?: bool}` | `{}` |
 | `card.start` | `{id}` | `{card}` (launches, or resumes if `agentSessionId` is set) |
@@ -106,7 +106,9 @@ Clarifications (behaviour of the current daemon; none of these change a shape ab
   With neither, the card goes to the end of the column. Referenced cards must be in the
   target column (`invalid` otherwise).
 - `card.update`: an absent key leaves a field unchanged; an explicit `null` clears
-  `prompt`, `notes`, `priority` or `dueAt`.
+  `prompt`, `notes`, `priority`, `dueAt`, `groupTitle` or `groupColor`. The last two name
+  and color the group of linked cards; clients use the oldest member that has one. A card
+  token cannot set them.
 - `card.delete` on a card with a live session is refused with `conflict` unless
   `killSession: true`.
 - `card.start` on a card whose session is already live returns the card unchanged.

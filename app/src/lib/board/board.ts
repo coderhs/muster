@@ -6,6 +6,7 @@
 // card jump back, and a failed move simply drops its overlay.
 
 import type { Card, Column, Id, Project } from "../protocol/types";
+import { colorOr } from "../ui/colors";
 
 export interface PendingMove {
   token: number;
@@ -180,6 +181,8 @@ export interface Group {
   id: Id;
   title: string;
   color: string;
+  /** Oldest first. */
+  members: Id[];
 }
 
 // Hues that do not already mean a status.
@@ -207,9 +210,15 @@ export function groupsOf(links: Iterable<string>, cards: Record<Id, Card>): Map<
         }
       }
     }
-    const root = members.map((id) => cards[id]).sort((a, b) => a.createdAt - b.createdAt || cmp(a.id, b.id))[0];
+    const sorted = members.map((id) => cards[id]).sort((a, b) => a.createdAt - b.createdAt || cmp(a.id, b.id));
+    const root = sorted[0];
     const hash = [...root.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0);
-    const group = { id: root.id, title: root.title || "Untitled", color: GROUP_COLORS[hash % GROUP_COLORS.length] };
+    const group = {
+      id: root.id,
+      title: sorted.find((c) => c.groupTitle)?.groupTitle || root.title || "Untitled",
+      color: colorOr(sorted.find((c) => c.groupColor)?.groupColor, GROUP_COLORS[hash % GROUP_COLORS.length]),
+      members: sorted.map((c) => c.id),
+    };
     for (const id of members) out.set(id, group);
   }
   return out;

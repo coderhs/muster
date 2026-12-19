@@ -292,6 +292,30 @@
     return target ? app.columns.findIndex((c) => c.id === target.id) : app.columns.length;
   });
 
+  // ---------- column width ----------
+  let resizing: { x: number; width: number } | null = null;
+
+  function startResize(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget as HTMLElement;
+    handle.setPointerCapture(e.pointerId);
+    resizing = { x: e.clientX, width: handle.parentElement!.offsetWidth };
+  }
+
+  function resize(e: PointerEvent, id: Id) {
+    if (resizing) app.setColumnWidth(id, resizing.width + e.clientX - resizing.x);
+  }
+
+  function resizeKey(e: KeyboardEvent, id: Id) {
+    const step = e.key === "ArrowLeft" ? -20 : e.key === "ArrowRight" ? 20 : 0;
+    if (!step) return;
+    // The arrows otherwise move the board's selection.
+    e.preventDefault();
+    e.stopPropagation();
+    app.setColumnWidth(id, (e.currentTarget as HTMLElement).parentElement!.offsetWidth + step);
+  }
+
   // ---------- keyboard ----------
   function locate(id: Id | null): { col: number; row: number } | null {
     if (!id) return null;
@@ -449,6 +473,7 @@
     <section
       class="column"
       data-col-id={column.id}
+      style:flex-basis={app.columnWidths[column.id] ? `${app.columnWidths[column.id]}px` : undefined}
       class:over={drag?.active && drag.overCol === column.id}
       class:col-dragging={colDrag?.active && colDrag.id === column.id}
       onpointerdown={(e) => onColPointerDown(e, column.id, ci)}
@@ -470,8 +495,18 @@
             data-unit={!own && places.some((u) => u[0].id === block.cards[0].id) ? "" : undefined}
           >
             {#if block.stack}
+              {@const members = block.stack.members}
               {@const key = `${column.id}:${block.stack.id}`}
-              <button class="stack-head" aria-expanded={block.open} onclick={() => toggleStack(key)}>
+              <div class="stack-row">
+              <button
+                class="stack-head"
+                aria-expanded={block.open}
+                onclick={() => toggleStack(key)}
+                oncontextmenu={(e) => {
+                  e.preventDefault();
+                  app.editingGroup = members[0];
+                }}
+              >
                 <i></i>
                 <span>{block.open ? "▾" : "▸"}</span>
                 <span class="name">{block.stack.title}</span>
@@ -480,6 +515,10 @@
                   {block.cards.length}
                 </span>
               </button>
+              <button class="icon-btn" title="Edit group" aria-label="Edit group {block.stack.title}" onclick={() => (app.editingGroup = members[0])}>
+                <Icon name="pencil" size={12} />
+              </button>
+              </div>
             {/if}
             {#each block.shown as card (card.id)}
               {#if dropHere && own && places[drag!.index]?.[0].id === card.id}
@@ -520,6 +559,24 @@
           </button>
         {/if}
       </div>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+      <div
+        class="resize"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Width of {column.title}"
+        aria-valuenow={app.columnWidths[column.id] ?? 280}
+        aria-valuemin={220}
+        aria-valuemax={640}
+        tabindex="0"
+        title="Drag to resize, double-click to reset"
+        onpointerdown={startResize}
+        onpointermove={(e) => resize(e, column.id)}
+        onpointerup={() => (resizing = null)}
+        onpointercancel={() => (resizing = null)}
+        ondblclick={() => app.setColumnWidth(column.id, null)}
+        onkeydown={(e) => resizeKey(e, column.id)}
+      ></div>
     </section>
   {/each}
 
@@ -571,6 +628,9 @@
     cursor: grabbing !important;
   }
   .column {
+    position: relative;
+    /* Long content must not stretch the column past its width. */
+    min-width: 0;
     flex: 0 0 280px;
     display: flex;
     flex-direction: column;
@@ -603,6 +663,31 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+  }
+  .resize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: -7px;
+    width: 9px;
+    z-index: 2;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .resize:hover,
+  .resize:focus-visible {
+    background: color-mix(in srgb, var(--accent) 45%, transparent);
+    border-radius: 3px;
+    outline: none;
+  }
+  .stack-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .stack-row .stack-head {
+    flex: 1;
+    min-width: 0;
   }
   .block {
     flex: none;

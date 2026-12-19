@@ -45,6 +45,7 @@ export type View = (typeof VIEWS)[number];
 
 const PROJECT_KEY = "muster.project";
 const VIEW_KEY = "muster.view";
+const COLUMN_WIDTHS_KEY = "muster.columnWidths";
 const SIDEBAR_KEY = "muster.sidebar.collapsed";
 const CARD_SIDE_KEY = "muster.modal.side.collapsed";
 const CARD_FULL_KEY = "muster.modal.full";
@@ -62,6 +63,14 @@ function recall(key: string): string | null {
     return localStorage.getItem(key);
   } catch {
     return null;
+  }
+}
+
+function recallWidths(): Record<Id, number> {
+  try {
+    return JSON.parse(recall(COLUMN_WIDTHS_KEY) ?? "{}") ?? {};
+  } catch {
+    return {};
   }
 }
 
@@ -96,6 +105,10 @@ export class AppState {
   links = $state.raw<Set<string>>(new Set());
   /** Stacks of linked cards the user expanded, keyed "columnId:groupId". */
   openStacks = $state.raw<Set<string>>(new Set());
+  /** A card whose group is open in the group dialog. */
+  editingGroup = $state<Id | null>(null);
+  /** Column widths the user dragged, per device. */
+  columnWidths = $state.raw<Record<Id, number>>(recallWidths());
   stats = $state.raw<Map<Id, ProcStats>>(new Map());
   statsTotal = $state.raw<ProcStats | null>(null);
   statsDaemon = $state.raw<ProcStats | null>(null);
@@ -405,6 +418,15 @@ export class AppState {
     const { card } = await this.call("card.update", p);
     this.applyCard(card);
     return card;
+  }
+
+  /** Sets a column's width; `null` goes back to the default. */
+  setColumnWidth(id: Id, width: number | null) {
+    const next = { ...this.columnWidths };
+    if (width === null) delete next[id];
+    else next[id] = Math.round(Math.max(220, Math.min(width, 640)));
+    this.columnWidths = next;
+    remember(COLUMN_WIDTHS_KEY, JSON.stringify(next));
   }
 
   async startCard(id: Id) {

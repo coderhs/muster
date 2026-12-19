@@ -329,6 +329,8 @@ pub struct CardPatch {
     pub notes: Option<Option<String>>,
     pub priority: Option<Option<Priority>>,
     pub due_at: Option<Option<i64>>,
+    pub group_title: Option<Option<String>>,
+    pub group_color: Option<Option<String>>,
     pub title_auto: Option<bool>,
     pub keep_running: Option<bool>,
     /// Who makes the change; recorded when the notes change.
@@ -347,7 +349,7 @@ const CARD_COLS: &str = "id, project_id, column_id, rank, title, agent_id, cwd, 
      priority, due_at, agent_session_id, status, status_since, turn_started_at, last_activity_at, \
      unread, created_at, updated_at, needs_you_reason, pending_approval, context, title_source, setup, restorable, \
      (SELECT COUNT(*) FROM comments WHERE comments.card_id = cards.id), notes_edited_by, notes_edited_at, model, \
-     keep_running, idle_stopped_at, idle_kept, last_message, failed_exit, launch_model";
+     keep_running, idle_stopped_at, idle_kept, last_message, failed_exit, launch_model, group_title, group_color";
 
 const COMMENT_COLS: &str =
     "id, card_id, author_kind, author_card_id, author_agent_id, author_card_title, text, created_at";
@@ -410,6 +412,8 @@ fn card_from_row(r: &Row) -> rusqlite::Result<Card> {
         last_message: r.get(33)?,
         failed_exit: r.get::<_, Option<String>>(34)?.and_then(|s| serde_json::from_str(&s).ok()),
         launch_model: r.get(35)?,
+        group_title: r.get(36)?,
+        group_color: r.get(37)?,
     })
 }
 
@@ -497,7 +501,12 @@ impl Store {
     /// Adds columns that came in outside the numbered migrations, so they work
     /// whichever order branches that each add a migration are merged in.
     fn ensure_columns(&mut self) -> Result<()> {
-        const EXTRA: &[(&str, &str, &str)] = &[("columns", "sort", "TEXT"), ("cards", "launch_model", "TEXT")];
+        const EXTRA: &[(&str, &str, &str)] = &[
+            ("columns", "sort", "TEXT"),
+            ("cards", "launch_model", "TEXT"),
+            ("cards", "group_title", "TEXT"),
+            ("cards", "group_color", "TEXT"),
+        ];
         for (table, col, ty) in EXTRA {
             let has: bool = self
                 .conn
@@ -874,6 +883,8 @@ impl Store {
             notes: None,
             priority: None,
             due_at: None,
+            group_title: None,
+            group_color: None,
             agent_session_id: n.agent_session_id.map(str::to_string),
             status: CardStatus::Draft,
             status_since: now,
@@ -957,6 +968,12 @@ impl Store {
         if let Some(d) = patch.due_at {
             c.due_at = d;
         }
+        if let Some(t) = patch.group_title {
+            c.group_title = t.filter(|t| !t.trim().is_empty());
+        }
+        if let Some(g) = patch.group_color {
+            c.group_color = g;
+        }
         if let Some(k) = patch.keep_running {
             c.keep_running = k;
             // An exempt card is no longer "kept for a reason".
@@ -973,7 +990,7 @@ impl Store {
         self.conn
             .execute(
                 "UPDATE cards SET title = ?2, prompt = ?3, notes = ?4, priority = ?5, due_at = ?6, updated_at = ?7, \
-                 notes_edited_by = ?8, notes_edited_at = ?9 WHERE id = ?1",
+                 notes_edited_by = ?8, notes_edited_at = ?9, group_title = ?10, group_color = ?11 WHERE id = ?1",
                 params![
                     c.id,
                     c.title,
@@ -983,7 +1000,9 @@ impl Store {
                     c.due_at,
                     c.updated_at,
                     c.notes_edited_by.as_ref().and_then(|a| serde_json::to_string(a).ok()),
-                    c.notes_edited_at
+                    c.notes_edited_at,
+                    c.group_title,
+                    c.group_color
                 ],
             )
             .map_err(sql_err)?;
@@ -1806,6 +1825,22 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         let (p, cols) = s.add_project("/tmp/x", "x", None).unwrap();
         (s, p, cols)
+    }
+
+    #[test]
+    fn a_group_name_and_color_are_stored_and_cleared() {
+        let (mut s, p, cols) = store_with_project();
+        let a = card(&mut s, &p, &cols[0], "a");
+        let patch = CardPatch {
+            group_title: Some(Some("Release".into())),
+            group_color: Some(Some("#ff375f".into())),
+            ..Default::default()
+        };
+        s.update_card(&a.id, patch).unwrap();
+        let got = s.get_card(&a.id).unwrap();
+        assert_eq!((got.group_title.as_deref(), got.group_color.as_deref()), (Some("Release"), Some("#ff375f")));
+        s.update_card(&a.id, CardPatch { group_title: Some(Some(" ".into())), ..Default::default() }).unwrap();
+        assert_eq!(s.get_card(&a.id).unwrap().group_title, None);
     }
 
     fn card(s: &mut Store, p: &Project, col: &Column, title: &str) -> Card {
