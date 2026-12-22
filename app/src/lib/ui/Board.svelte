@@ -12,7 +12,6 @@
 
   // ---------- linked card groups ----------
   const groups = $derived(groupsOf(app.links, app.board.cards));
-  let hovered = $state<Id | null>(null);
 
   const blocks = (columnId: Id, list: Card[], keep?: Id) =>
     blocksOf(list, groups, (g) => app.openStacks.has(`${columnId}:${g}`), app.selectedCardId, keep);
@@ -24,13 +23,6 @@
     const next = new Set(app.openStacks);
     if (!next.delete(key)) next.add(key);
     app.openStacks = next;
-  }
-
-  function hover(e: Event) {
-    // A touch screen never "leaves", so a tap would keep the board dimmed.
-    if (matchMedia("(hover: none)").matches) return;
-    const id = (e.target as HTMLElement).closest<HTMLElement>("[data-card-id]")?.dataset.cardId;
-    hovered = (id && groups.get(id)?.id) || null;
   }
 
   /** Move a card before the drop place at `index`, counted without the card itself. */
@@ -459,8 +451,8 @@
 
 <svelte:window onkeydown={onKey} />
 
-<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events, a11y_mouse_events_have_key_events -->
-<div class="board" onmouseover={hover} onfocusin={hover} onmouseleave={() => (hovered = null)} bind:this={boardEl} class:dragging={drag?.active || colDrag?.active} onclickcapture={onClickCapture}>
+<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+<div class="board" bind:this={boardEl} class:dragging={drag?.active || colDrag?.active} onclickcapture={onClickCapture}>
   {#each app.columns as column, ci (column.id)}
     {@const cards = app.byColumn.get(column.id) ?? []}
     {@const visible = drag?.active ? cards.filter((c) => c.id !== drag?.card.id) : cards}
@@ -508,7 +500,7 @@
                 }}
               >
                 <i></i>
-                <span>{block.open ? "▾" : "▸"}</span>
+                <span class="chev" class:closed={!block.open}><Icon name="chevronDown" size={12} stroke={1.75} /></span>
                 <span class="name">{block.stack.title}</span>
                 <span class="sum">
                   {#each block.cards as c (c.id)}<span class="dot s-{c.status}" title="{c.title}: {c.status.replace('_', ' ')}"></span>{/each}
@@ -528,7 +520,6 @@
               <div
                 class="slot"
                 class:linked={groups.has(card.id)}
-                class:dim={hovered && !drag?.active && groups.get(card.id)?.id !== hovered}
                 data-unit={own ? "" : undefined}
                 onpointerdown={(e) => onCardPointerDown(e, card)}
               >
@@ -725,6 +716,15 @@
     font-weight: 600;
     text-align: left;
   }
+  .chev {
+    flex: none;
+    display: inline-flex;
+    color: var(--text-2);
+    transition: transform 0.12s;
+  }
+  .chev.closed {
+    transform: rotate(-90deg);
+  }
   .stack-head i {
     flex: none;
     width: 8px;
@@ -766,10 +766,6 @@
   }
   .slot {
     position: relative;
-    transition: opacity 0.12s;
-  }
-  .slot.dim {
-    opacity: 0.35;
   }
   .slot.linked::after {
     content: "";

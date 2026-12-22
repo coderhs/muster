@@ -11,7 +11,7 @@ permission: an agent can read only cards linked to its own.
 ## Groups on the board
 
 Linked cards, directly or through other cards, form a group and share a color stripe.
-Hover a card to highlight its group. Group members in the same column fold into a
+Group members in the same column fold into a
 stack; click its header to expand it. Within a column a card stays in its stack. Drag it
 to another column to move it alone, or unlink it.
 
