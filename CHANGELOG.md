@@ -2,6 +2,13 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## v0.1.20 (2026-12-22)
+
+### Changes
+
+- **Hovering a grouped card no longer dims the other cards.** The group's colored border is enough.
+- **Cleaner arrow on group stacks.** The text arrow is now a small chevron that turns when you open or close the stack.
+
 ## v0.1.19 (2026-12-19)
 
 ### New
