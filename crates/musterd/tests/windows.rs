@@ -408,4 +408,17 @@ async fn the_data_folder_is_closed_to_other_users() {
     env.start_daemon();
     assert_ne!(read(&env), first);
     assert!(!env.home.join("closing").exists());
+    // Links others left there are not written through. (Making one needs developer mode.)
+    env.crash_daemon();
+    let mine = env.root.join("mine.txt");
+    std::fs::write(&mine, "keep").unwrap();
+    std::fs::remove_file(env.home.join("token")).unwrap();
+    let link = |name: &str| std::os::windows::fs::symlink_file(&mine, env.home.join(name)).is_ok();
+    if link("closing") && link("token") {
+        env.start_daemon();
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), "keep");
+        assert!(!env.home.join("token").is_symlink() && !env.home.join("closing").is_symlink());
+    } else {
+        eprintln!("links could not be made: that part was not tested");
+    }
 }

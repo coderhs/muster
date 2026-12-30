@@ -198,6 +198,10 @@ fn ensure_token(home: &Path, exposed: bool) -> Result<String, String> {
         }
         _ => {}
     }
+    if exposed {
+        // It may be a link to another file, which must not be written to.
+        let _ = std::fs::remove_file(&path);
+    }
     let token = hex(&random_bytes(32));
     let mut f = sys::private_file()
         .create(true)

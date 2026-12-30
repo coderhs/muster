@@ -126,10 +126,13 @@ mod imp {
         // The folder itself, when `home` is a link to it.
         let home = muster_core::util::canonical(home)?;
         let marker = home.join(CLOSING);
-        if !marker.exists() && muster_core::win::is_private(&home)? {
-            return Ok(false);
+        // Others may have put a link there: it is not followed, and nothing is overwritten.
+        if std::fs::symlink_metadata(&marker).is_err() {
+            if muster_core::win::is_private(&home)? {
+                return Ok(false);
+            }
+            OpenOptions::new().write(true).create_new(true).open(&marker)?;
         }
-        std::fs::write(&marker, "")?;
         muster_core::win::make_private(&home)?;
         Ok(true)
     }
