@@ -1875,6 +1875,7 @@ mod tests {
         }
         let s = Store::open(&path).unwrap();
         assert_eq!(s.list_projects().unwrap().len(), 1);
+        drop(s);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

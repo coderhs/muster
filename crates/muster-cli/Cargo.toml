@@ -19,3 +19,6 @@ libc.workspace = true
 tokio = { workspace = true, features = ["rt", "net", "sync", "macros", "io-util", "io-std", "signal", "time"] }
 tokio-tungstenite = { workspace = true, features = ["connect"] }
 futures-util.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading"] }

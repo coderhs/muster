@@ -5,7 +5,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use muster_core::util::{invalid, not_found};
+use muster_core::util::{canonical, home_dir, invalid, not_found, slashed};
 use muster_core::Result;
 use muster_proto::CardFileResult;
 
@@ -22,23 +22,31 @@ pub fn resolve(raw: &str, roots: &[PathBuf], any: bool) -> Result<(PathBuf, Stri
     if raw.is_empty() || raw.contains('\0') {
         return Err(invalid("no file path given"));
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let path = match (raw.strip_prefix("~/"), &home) {
+    // `file:///C:/x`, and a path on another computer: looking at that one would already
+    // sign in there with the user's account.
+    #[cfg(windows)]
+    let raw = raw.strip_prefix('/').filter(|r| r.as_bytes().get(1) == Some(&b':')).unwrap_or(raw);
+    if cfg!(windows) && raw.starts_with(['/', '\\']) && raw[1..].starts_with(['/', '\\', '?']) {
+        return Err(invalid("files on other computers are not opened here"));
+    }
+    let home = home_dir();
+    let rest = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\").filter(|_| cfg!(windows)));
+    let path = match (rest, &home) {
         (Some(rest), Some(h)) => h.join(rest),
         _ => PathBuf::from(raw),
     };
-    let roots: Vec<PathBuf> = roots.iter().filter_map(|r| std::fs::canonicalize(r).ok()).collect();
+    let roots: Vec<PathBuf> = roots.iter().filter_map(|r| canonical(r).ok()).collect();
     let candidates: Vec<PathBuf> =
         if path.is_absolute() { vec![path.clone()] } else { roots.iter().map(|r| r.join(&path)).collect() };
     let mut outside = false;
     for c in candidates {
         // Links are followed, then the real place is what is checked.
-        let Ok(file) = std::fs::canonicalize(&c) else { continue };
+        let Ok(file) = canonical(&c) else { continue };
         if !file.is_file() {
             continue;
         }
         if let Some(root) = roots.iter().find(|r| file.starts_with(r)) {
-            let shown = file.strip_prefix(root).unwrap_or(&file).to_string_lossy().into_owned();
+            let shown = slashed(file.strip_prefix(root).unwrap_or(&file));
             return Ok((file, shown));
         }
         if any {
@@ -102,7 +110,7 @@ fn search(rel: &Path, roots: &[PathBuf]) -> Result<Option<(PathBuf, String)>> {
                 } else if kind.is_file() && fname == name {
                     let p = e.path();
                     if p.ends_with(&rel) && !found.iter().any(|(f, _)| *f == p) {
-                        let shown = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().into_owned();
+                        let shown = slashed(p.strip_prefix(root).unwrap_or(&p));
                         found.push((p, shown));
                     }
                 }
@@ -157,7 +165,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("muster-files-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
         let t = Dir(base.clone());
-        let root = std::fs::canonicalize(&base).unwrap();
+        let root = canonical(&base).unwrap();
         let project = root.join("project");
         let work = root.join("work");
         let outside = root.join("outside");
@@ -193,7 +201,7 @@ mod tests {
         std::fs::write(project.join("app/controllers/checkout_controller.rb"), "class C\nend\n").unwrap();
         std::fs::write(project.join("node_modules/x/checkout_controller.rb"), "no\n").unwrap();
         std::fs::write(outside.join("only_outside.rb"), "no\n").unwrap();
-        std::os::unix::fs::symlink(&outside, project.join("linked")).unwrap();
+        crate::sys::test_link(&outside, &project.join("linked"));
         let roots = [work.clone(), project.clone()];
         let (f, shown) = resolve("checkout_controller.rb", &roots, false).unwrap();
         assert_eq!(
@@ -219,10 +227,13 @@ mod tests {
     #[test]
     fn files_outside_need_the_setting() {
         let (_t, work, project, outside) = tree();
-        std::os::unix::fs::symlink(outside.join("secret.txt"), work.join("link.txt")).unwrap();
+        let linked = crate::sys::test_link(&outside.join("secret.txt"), &work.join("link.txt"));
         let roots = [work.clone(), project.clone()];
         let abs = outside.join("secret.txt").to_string_lossy().into_owned();
         for p in [abs.as_str(), "../outside/secret.txt", "link.txt", "src/../../outside/secret.txt"] {
+            if p == "link.txt" && !linked {
+                continue;
+            }
             let e = resolve(p, &roots, false).unwrap_err();
             assert!(e.msg.contains("outside"), "{p}: {}", e.msg);
             let (f, shown) = resolve(p, &roots, true).unwrap();

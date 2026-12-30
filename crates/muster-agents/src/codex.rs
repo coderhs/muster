@@ -32,7 +32,7 @@ impl Default for Codex {
     fn default() -> Self {
         let home = std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".codex")))
+            .or_else(|| home_dir().map(|h| h.join(".codex")))
             .unwrap_or_else(|| PathBuf::from(".codex"));
         Codex { program: "codex".into(), home }
     }
@@ -218,7 +218,9 @@ impl AgentAdapter for Codex {
                 continue;
             }
             let pl = &meta["payload"];
-            if pl.get("cwd").and_then(Value::as_str) != Some(cwd.as_ref()) {
+            // Windows does not tell `D:\\x` from `d:\\X`.
+            let same = |c: &str| if cfg!(windows) { c.eq_ignore_ascii_case(&cwd) } else { c == cwd };
+            if !pl.get("cwd").and_then(Value::as_str).is_some_and(same) {
                 continue;
             }
             let id = pl.get("id").and_then(Value::as_str).map(str::to_string).or_else(|| session_id_from_path(&p));
@@ -514,7 +516,7 @@ pub fn inline_hook_args(hook_bin: &Path, events: &[&str]) -> Vec<String> {
     events
         .iter()
         .flat_map(|e| {
-            let cmd = format!("{} hook {e}", crate::types::shell_quote(&bin));
+            let cmd = format!("{} hook {e}", crate::adapter::hook_command(&bin));
             let v = json!([{ "hooks": [{ "type": "command", "command": cmd, "timeout": 10 }] }]);
             ["-c".to_string(), format!("hooks.{e}={}", toml_inline(&v))]
         })

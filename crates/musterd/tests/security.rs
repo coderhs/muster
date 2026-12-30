@@ -1,5 +1,7 @@
 //! Round 5: the fixes from docs/REVIEW-daemon.md. Each test fails on the code before
 //! its fix. Stand-in agents only.
+// These drive sh scripts and tmux; `windows.rs` has the Windows counterparts.
+#![cfg(unix)]
 
 mod common;
 

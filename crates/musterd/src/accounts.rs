@@ -215,7 +215,7 @@ fn env_set(var: &str) -> bool {
 
 async fn command_output(program: &Path, args: &[&str]) -> Option<String> {
     let run =
-        tokio::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true).output();
+        muster_core::util::tool(program).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true).output();
     let out = tokio::time::timeout(COMMAND_TIMEOUT, run).await.ok()?.ok()?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
@@ -224,7 +224,7 @@ async fn command_output(program: &Path, args: &[&str]) -> Option<String> {
 
 /// Checks every agent. `installed` maps a CLI's command name to its full path.
 pub async fn check(installed: &HashMap<String, PathBuf>) -> Vec<AgentAccount> {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let home = muster_core::util::home_dir().unwrap_or_default();
     let codex_home = env_dir("CODEX_HOME", home.join(".codex"));
     let codex_status = match installed.get("codex") {
         Some(p) => command_output(p, &["login", "status"]).await,

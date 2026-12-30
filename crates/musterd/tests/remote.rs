@@ -1,6 +1,8 @@
 //! Remote access: the listener in its three modes (behind `tailscale serve`, on the local
 //! network, behind the user's own proxy), pairing, device tokens and revocation. A fake
 //! `tailscale` stands in for the real one.
+// These drive sh scripts and tmux; `windows.rs` has the Windows counterparts.
+#![cfg(unix)]
 
 mod common;
 

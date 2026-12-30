@@ -38,6 +38,25 @@ jobs:
       - run: mise exec -- npm test
       - run: mise exec -- npm run build
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: Swatinem/rust-cache@v2
+      - run: mise exec -- rustup component add clippy
+      - run: mise exec -- cargo clippy --workspace --all-targets -- -D warnings
+      - run: mise exec -- cargo test --workspace --no-fail-fast
+      - run: mise exec -- npm ci
+        working-directory: app
+      - run: mise exec -- npm test
+        working-directory: app
+      - run: mise exec -- npm run build
+        working-directory: app
+      # The desktop shell is its own workspace.
+      - run: mise exec -- cargo test
+        working-directory: app/src-tauri
+
   linux:
     runs-on: ubuntu-24.04
     # Debian 13: its tmux (3.5a) is new enough for the daemon.

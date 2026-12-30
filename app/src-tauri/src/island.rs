@@ -543,9 +543,13 @@ mod imp {
         false
     }
     pub fn activate_app() {}
+    #[cfg(windows)]
+    pub use crate::win::{clipboard_files, set_clipboard_text};
+    #[cfg(not(windows))]
     pub fn clipboard_files() -> Vec<String> {
         Vec::new()
     }
+    #[cfg(not(windows))]
     pub fn set_clipboard_text(_: &str) -> bool {
         false
     }

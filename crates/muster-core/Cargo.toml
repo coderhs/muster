@@ -14,5 +14,20 @@ libc.workspace = true
 rusqlite.workspace = true
 tokio = { workspace = true, features = ["process", "net", "rt", "sync", "io-util", "time", "macros"] }
 
+[target.'cfg(windows)'.dependencies]
+vt100 = "0.16"
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_Power",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["process", "net", "rt", "sync", "io-util", "time", "macros"] }

@@ -360,7 +360,7 @@ fn antigravity_session_discovery_usage_and_chat() {
     // 1. Fallback discovery via history.jsonl
     let hist = format!(
         "{{\"display\":\"Check the repo.\",\"timestamp\":{now},\"workspace\":\"{}\",\"conversationId\":\"{conv_id}\"}}\n",
-        cwd.display()
+        cwd.display().to_string().replace('\\', "\\\\")
     );
     std::fs::write(dir.join("history.jsonl"), hist).unwrap();
     let found = agy.find_session(&cwd, now.saturating_sub(1000)).expect("find via history.jsonl");
@@ -377,7 +377,8 @@ fn antigravity_session_discovery_usage_and_chat() {
         [],
     )
     .unwrap();
-    let uris = format!("[\"file://{}\"]", cwd.display());
+    let slash = if cfg!(windows) { "/" } else { "" };
+    let uris = format!("[\"file://{slash}{}\"]", cwd.display().to_string().replace('\\', "/"));
     db.execute("INSERT INTO conversation_summaries VALUES (?1, ?2, '2026-12-08 08:00:00+00:00')", [conv_id, &uris])
         .unwrap();
     drop(db);

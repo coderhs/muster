@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { computer, isMac, keyText } from "../os";
+  import { computer, isMac, isWindows, keyText } from "../os";
   import { onMount } from "svelte";
   import { useApp } from "../state/context";
   import Dialog from "./Dialog.svelte";
@@ -171,7 +171,7 @@
           <input type="checkbox" checked={notify} onchange={(e) => setNotify((e.currentTarget as HTMLInputElement).checked)} />
           <span>
             <b>Notify when a card needs you or finishes</b>
-            <small>Only while the Muster window is not in front {isMac() ? "(also when only the menu-bar item is running)" : ""}. Clicking opens the card.</small>
+            <small>Only while the Muster window is not in front {isMac() ? "(also when only the menu-bar item is running)" : isWindows() ? "(also when Muster is only in the tray)" : ""}. Clicking opens the card.</small>
           </span>
         </label>
         {#if notifyStatus === "unavailable" && !isMac()}

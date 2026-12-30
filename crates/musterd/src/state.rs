@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use muster_core::attach::Hub;
+use muster_core::session::{SessionBackend, SessionWatch, WatchEvent};
 use muster_core::store::Store;
-use muster_core::tmux::{SessionBackend, SessionWatch, TmuxBackend, WatchEvent};
+use muster_core::Backend;
 use muster_proto::{
     Card, CardChanged, CardStatus, Event, FailedExit, SessionExit, SessionSize, Settings, SettingsResult, SetupInfo,
     SetupState,
@@ -81,8 +82,8 @@ pub struct State {
     pub home: PathBuf,
     pub token: String,
     pub store: Mutex<Store>,
-    pub backend: Arc<TmuxBackend>,
-    pub hub: Arc<Hub<TmuxBackend>>,
+    pub backend: Arc<Backend>,
+    pub hub: Arc<Hub<Backend>>,
     pub clients: Arc<Clients>,
     /// Card ids with a live session, kept in step with tmux by `reconcile`.
     live: Mutex<HashSet<String>>,
@@ -118,7 +119,7 @@ impl State {
         home: PathBuf,
         token: String,
         store: Store,
-        backend: TmuxBackend,
+        backend: Backend,
         agents: Agents,
     ) -> (Arc<State>, mpsc::UnboundedReceiver<String>) {
         let backend = Arc::new(backend);

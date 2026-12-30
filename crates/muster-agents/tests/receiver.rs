@@ -1,7 +1,6 @@
 //! Receiver round trips, with a plain socket client standing in for `muster-hook`.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -9,8 +8,22 @@ use std::time::Duration;
 use muster_agents::*;
 use serde_json::{json, Value};
 
+#[cfg(unix)]
+fn connect(path: &std::path::Path) -> std::io::Result<std::os::unix::net::UnixStream> {
+    std::os::unix::net::UnixStream::connect(path)
+}
+
+/// On Windows the file holds a loopback address.
+#[cfg(windows)]
+fn connect(path: &std::path::Path) -> std::io::Result<std::net::TcpStream> {
+    std::net::TcpStream::connect(std::fs::read_to_string(path)?)
+}
+
 fn sock_dir(tag: &str) -> PathBuf {
+    #[cfg(windows)]
+    let d = std::env::temp_dir().join(format!("mar-{}-{tag}", std::process::id()));
     // Short path: sun_path is limited to 104 bytes on macOS.
+    #[cfg(unix)]
     let d = PathBuf::from(format!("/tmp/mar-{}-{tag}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -44,7 +57,7 @@ fn next(rx: &Receiver<NormalizedEvent>) -> NormalizedEvent {
 fn forwards_plain_events() {
     let d = sock_dir("plain");
     let (r, rx) = bind(&d.join("h.sock"));
-    let mut s = UnixStream::connect(r.path()).unwrap();
+    let mut s = connect(r.path()).unwrap();
     s.write_all(
         envelope("Stop", false, json!({"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"ok"}))
             .as_bytes(),
@@ -62,7 +75,7 @@ fn forwards_plain_events() {
 fn permission_answered_through_receiver() {
     let d = sock_dir("answer");
     let (r, rx) = bind(&d.join("h.sock"));
-    let mut s = UnixStream::connect(r.path()).unwrap();
+    let mut s = connect(r.path()).unwrap();
     s.write_all(envelope("PermissionRequest", true, perm_payload()).as_bytes()).unwrap();
     let ev = next(&rx);
     let AgentEvent::PermissionRequested { request } = ev.kind else { panic!("{ev:?}") };
@@ -86,7 +99,7 @@ fn permission_answered_through_receiver() {
 fn permission_hook_going_away_resolves_elsewhere() {
     let d = sock_dir("gone");
     let (r, rx) = bind(&d.join("h.sock"));
-    let mut s = UnixStream::connect(r.path()).unwrap();
+    let mut s = connect(r.path()).unwrap();
     s.write_all(envelope("PermissionRequest", true, perm_payload()).as_bytes()).unwrap();
     let AgentEvent::PermissionRequested { request } = next(&rx).kind else { panic!() };
     drop(s); // the agent killed the hook (user answered in the terminal)
@@ -102,14 +115,14 @@ fn permission_hook_going_away_resolves_elsewhere() {
 fn reply_requested_for_non_permission_gets_empty_line() {
     let d = sock_dir("empty");
     let (r, rx) = bind(&d.join("h.sock"));
-    let mut s = UnixStream::connect(r.path()).unwrap();
+    let mut s = connect(r.path()).unwrap();
     s.write_all(envelope("Stop", true, json!({"hook_event_name":"Stop"})).as_bytes()).unwrap();
     let mut line = String::new();
     BufReader::new(&s).read_line(&mut line).unwrap();
     assert_eq!(line, "\n");
     let _ = next(&rx);
     // unknown agent: still answered with an empty line, no event
-    let mut s = UnixStream::connect(r.path()).unwrap();
+    let mut s = connect(r.path()).unwrap();
     s.write_all(envelope("Stop", true, json!({})).replace("\"claude\"", "\"nope\"").as_bytes()).unwrap();
     let mut line = String::new();
     BufReader::new(&s).read_line(&mut line).unwrap();
@@ -126,8 +139,13 @@ fn refuses_live_socket_and_replaces_stale_one() {
     assert!(HookReceiver::bind(&p, AdapterRegistry::default()).is_err());
     r.close();
     // a stale socket file (listener gone) is replaced
-    let l = std::os::unix::net::UnixListener::bind(&p).unwrap();
-    drop(l);
+    #[cfg(unix)]
+    drop(std::os::unix::net::UnixListener::bind(&p).unwrap());
+    #[cfg(windows)]
+    {
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        std::fs::write(&p, l.local_addr().unwrap().to_string()).unwrap();
+    }
     let (r2, _rx2) = HookReceiver::bind(&p, AdapterRegistry::default()).unwrap();
     r2.close();
     // a regular file is never removed
@@ -140,12 +158,12 @@ fn refuses_live_socket_and_replaces_stale_one() {
 fn later_tool_event_releases_hook_answered_in_terminal() {
     let d = sock_dir("settle");
     let (r, rx) = bind(&d.join("h.sock"));
-    let mut hook = UnixStream::connect(r.path()).unwrap();
+    let mut hook = connect(r.path()).unwrap();
     hook.write_all(envelope("PermissionRequest", true, perm_payload()).as_bytes()).unwrap();
     let AgentEvent::PermissionRequested { request } = next(&rx).kind else { panic!() };
 
     // a different tool finishing does not settle it
-    let mut s = UnixStream::connect(r.path()).unwrap();
+    let mut s = connect(r.path()).unwrap();
     s.write_all(
         envelope(
             "PostToolUse",
@@ -159,7 +177,7 @@ fn later_tool_event_releases_hook_answered_in_terminal() {
     assert_eq!(r.pending().len(), 1);
 
     // the guarded call finishing does
-    let mut s = UnixStream::connect(r.path()).unwrap();
+    let mut s = connect(r.path()).unwrap();
     s.write_all(
         envelope(
             "PostToolUse",
@@ -194,10 +212,10 @@ fn envelopes_without_the_cards_secret_are_dropped() {
         envelope("Stop", false, stop.clone()).replace(&format!(",\"secret\":\"{SECRET}\""), ""),
         envelope("Stop", false, stop.clone()).replace("\"c1\"", "\"c2\""),
     ] {
-        let mut s = UnixStream::connect(r.path()).unwrap();
+        let mut s = connect(r.path()).unwrap();
         s.write_all(line.as_bytes()).unwrap();
     }
-    let mut s = UnixStream::connect(r.path()).unwrap();
+    let mut s = connect(r.path()).unwrap();
     s.write_all(envelope("PermissionRequest", true, perm_payload()).replace(SECRET, "nope").as_bytes()).unwrap();
     let mut line = String::new();
     BufReader::new(&s).read_line(&mut line).unwrap();
@@ -206,13 +224,13 @@ fn envelopes_without_the_cards_secret_are_dropped() {
     assert_eq!(r.dropped_events(), 4);
     assert!(r.pending().is_empty());
     // the right secret still works
-    let mut s = UnixStream::connect(r.path()).unwrap();
+    let mut s = connect(r.path()).unwrap();
     s.write_all(envelope("Stop", false, stop).as_bytes()).unwrap();
     assert!(matches!(next(&rx).kind, AgentEvent::TurnFinished { .. }));
     // after removal the card is refused again; migration mode accepts unregistered cards
     r.remove_card_secret("c1");
     r.set_require_secret(false);
-    let mut s = UnixStream::connect(r.path()).unwrap();
+    let mut s = connect(r.path()).unwrap();
     s.write_all(
         envelope("Stop", false, json!({"hook_event_name":"Stop"}))
             .replace(&format!(",\"secret\":\"{SECRET}\""), "")
@@ -232,6 +250,7 @@ fn transcript_paths_outside_the_agents_root_are_removed() {
     std::fs::write(proj.join("s1.jsonl"), "").unwrap();
     std::fs::write(d.join("secret.txt"), "x").unwrap();
     // a symlink inside the root that points outside it
+    #[cfg(unix)]
     std::os::unix::fs::symlink(d.join("secret.txt"), proj.join("evil.jsonl")).unwrap();
     let claude = ClaudeCode { program: "claude".into(), config_dir: cfg.clone() };
     let registry = AdapterRegistry::empty().with(std::sync::Arc::new(claude));
@@ -240,13 +259,14 @@ fn transcript_paths_outside_the_agents_root_are_removed() {
     let cases = [
         (proj.join("s1.jsonl"), true),
         (proj.join("new-not-yet-written.jsonl"), true),
+        #[cfg(unix)]
         (proj.join("evil.jsonl"), false),
         (d.join("secret.txt"), false),
         (proj.join("../../../secret.txt"), false),
         (proj.join("notes.txt"), false),
     ];
     for (path, ok) in cases {
-        let mut s = UnixStream::connect(r.path()).unwrap();
+        let mut s = connect(r.path()).unwrap();
         let p = json!({"session_id":"s1","hook_event_name":"Stop","transcript_path":path});
         s.write_all(envelope("Stop", false, p).as_bytes()).unwrap();
         let ev = next(&rx);

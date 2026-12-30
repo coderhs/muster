@@ -467,16 +467,38 @@ async fn run(args: Vec<String>) -> Result<i32, String> {
 
 /// Local midnight `days_ago` days before today (negative: after), in unix ms.
 fn local_midnight(days_ago: i32) -> Option<i64> {
+    #[cfg(windows)]
+    use windows_time::{localtime, mktime};
+    #[cfg(unix)]
+    let localtime = |t: &libc::time_t, tm: &mut libc::tm| !unsafe { libc::localtime_r(t, tm) }.is_null();
+    #[cfg(unix)]
+    let mktime = |tm: &mut libc::tm| unsafe { libc::mktime(tm) } as i64;
+
     let now = unsafe { libc::time(std::ptr::null_mut()) };
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    if unsafe { libc::localtime_r(&now, &mut tm) }.is_null() {
+    if !localtime(&now, &mut tm) {
         return None;
     }
     (tm.tm_hour, tm.tm_min, tm.tm_sec) = (0, 0, 0);
     tm.tm_mday -= days_ago;
     // Let mktime work out whether that day is in summer time.
     tm.tm_isdst = -1;
-    Some(unsafe { libc::mktime(&mut tm) } as i64 * 1000)
+    Some(mktime(&mut tm) * 1000)
+}
+
+#[cfg(windows)]
+mod windows_time {
+    extern "C" {
+        fn _mktime64(tm: *mut libc::tm) -> i64;
+    }
+
+    pub fn localtime(t: &libc::time_t, tm: &mut libc::tm) -> bool {
+        unsafe { libc::localtime_s(tm, t) == 0 }
+    }
+
+    pub fn mktime(tm: &mut libc::tm) -> i64 {
+        unsafe { _mktime64(tm) }
+    }
 }
 
 /// The range `--since` names, in whole local days.

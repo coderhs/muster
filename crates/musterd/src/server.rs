@@ -6,9 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use muster_core::session::{SessionBackend, SessionSpec};
 use muster_core::store::{title_source, CardPatch, NewCard};
-use muster_core::tmux::{SessionBackend, SessionSpec};
-use muster_core::util::{err, hex, invalid, sha256, shell_quote};
+#[cfg(unix)]
+use muster_core::util::shell_quote;
+use muster_core::util::{err, hex, invalid, sha256};
 use muster_core::{agents, attach, worktree, Result};
 use muster_proto::*;
 use serde_json::Value;
@@ -80,7 +82,8 @@ fn check_path(req: &Request, resp: Response) -> std::result::Result<Response, Er
 /// The app (`tauri://localhost`) and its dev server: `MUSTER_DEV_ORIGINS` (comma
 /// separated, exact), default the Tauri dev port on localhost and 127.0.0.1.
 pub fn origin_allowed(origin: &str) -> bool {
-    if origin == "tauri://localhost" {
+    // Windows' WebView2 has no custom schemes; Tauri serves the app from this host.
+    if origin == "tauri://localhost" || (cfg!(windows) && origin == "http://tauri.localhost") {
         return true;
     }
     let dev = std::env::var("MUSTER_DEV_ORIGINS")
@@ -317,7 +320,7 @@ async fn handle(ctx: &mut Ctx, req_id: u64, m: Method) -> Result<Reply> {
         Method::ProjectList(_) => to_value(ProjectListResult { projects: st.store.lock().unwrap().list_projects()? }),
 
         Method::ProjectAdd(p) => {
-            let path = std::fs::canonicalize(&p.path).map_err(|e| invalid(format!("{}: {e}", p.path)))?;
+            let path = muster_core::util::canonical(&p.path).map_err(|e| invalid(format!("{}: {e}", p.path)))?;
             if !path.is_dir() {
                 return Err(invalid(format!("{} is not a directory", path.display())));
             }
@@ -980,7 +983,7 @@ pub(crate) async fn start_card(st: &Arc<State>, card: Card) -> Result<Card> {
     let card_token = hex(&muster_core::util::random_bytes(32));
     env.push(("MUSTER_CARD_TOKEN".into(), card_token.clone()));
     if let Some(cli) = crate::cli_path() {
-        env.push(("MUSTER_CLI".into(), cli.to_string_lossy().into_owned()));
+        env.push(("MUSTER_CLI".into(), muster_agents::plain_path(&cli.to_string_lossy())));
     }
     let (argv, session_id) = match st.agents.launch_command(&card)? {
         Some((argv, extra_env, sid)) => {
@@ -1012,6 +1015,7 @@ pub(crate) async fn start_card(st: &Arc<State>, card: Card) -> Result<Card> {
     // A card whose session vanished (reboot, tmux died) gets its saved scrollback
     // replayed before the agent resumes.
     let replay = card.restorable && setup.is_none();
+    #[cfg(unix)]
     let argv = match &setup {
         None if replay => {
             let saved = crate::scrollback::path(st, &card.id);
@@ -1027,10 +1031,31 @@ pub(crate) async fn start_card(st: &Arc<State>, card: Card) -> Result<Card> {
             env.push(("MUSTER_WORKTREE_PATH".into(), card.cwd.clone()));
             env.push(("MUSTER_BRANCH".into(), card.branch.clone().unwrap_or_default()));
             // TMUX is not set in cards, so the wrapper names its window explicitly.
-            env.push(("MUSTER_TMUX_TARGET".into(), format!("={}:", muster_core::tmux::session_name(&card.id))));
+            env.push(("MUSTER_TMUX_TARGET".into(), format!("={}:", muster_core::session::session_name(&card.id))));
             let wrapper = write_setup_wrapper(st, &card, script, argv.as_deref())?;
             Some(vec!["/bin/sh".to_string(), wrapper])
         }
+    };
+    // The session's host runs the setup and shows the saved text itself.
+    #[cfg(windows)]
+    let (setup_argv, replay) = {
+        let saved = crate::scrollback::path(st, &card.id);
+        let replay = (replay && saved.is_file()).then(|| saved.to_string_lossy().into_owned());
+        let argv = match &setup {
+            None => None,
+            Some(script) => {
+                env.push(("MUSTER_PROJECT_PATH".into(), project.path.clone()));
+                env.push(("MUSTER_WORKTREE_PATH".into(), card.cwd.clone()));
+                env.push(("MUSTER_BRANCH".into(), card.branch.clone().unwrap_or_default()));
+                let dir = st.home.join("setup");
+                std::fs::create_dir_all(&dir).map_err(muster_core::util::internal)?;
+                Some(
+                    muster_core::winhost::launch::setup_argv(script, &dir.join(&card.id))
+                        .map_err(|e| invalid(e.to_string()))?,
+                )
+            }
+        };
+        (argv, replay)
     };
     let spec = SessionSpec {
         card_id: card.id.clone(),
@@ -1039,6 +1064,10 @@ pub(crate) async fn start_card(st: &Arc<State>, card: Card) -> Result<Card> {
         env,
         cols: attach::DEFAULT_SIZE.0,
         rows: attach::DEFAULT_SIZE.1,
+        #[cfg(windows)]
+        setup: setup_argv,
+        #[cfg(windows)]
+        replay,
     };
     if session_id != card.agent_session_id {
         st.store.lock().unwrap().set_agent_session_id(&card.id, session_id.as_deref())?;
@@ -1085,6 +1114,7 @@ pub(crate) async fn start_card(st: &Arc<State>, card: Card) -> Result<Card> {
     Ok(card)
 }
 
+#[cfg(unix)]
 fn write_restore_wrapper(st: &State, card: &Card, saved: &Path, argv: Option<&[String]>) -> Result<String> {
     let dir = st.home.join("setup");
     std::fs::create_dir_all(&dir).map_err(muster_core::util::internal)?;
@@ -1102,6 +1132,7 @@ fn write_restore_wrapper(st: &State, card: &Card, saved: &Path, argv: Option<&[S
     Ok(path.to_string_lossy().into_owned())
 }
 
+#[cfg(unix)]
 /// Writes the setup script and the wrapper that runs it before the agent; returns the
 /// wrapper's path. The wrapper reports the exit code by renaming its tmux window
 /// (`muster-setup:<code>`), which the tmux control client sees at once.
@@ -1127,7 +1158,7 @@ fn write_setup_wrapper(st: &State, card: &Card, script: &str, argv: Option<&[Str
         script = shell_quote(&script_path.to_string_lossy()),
         tmux = shell_quote(&st.backend.tmux_path().to_string_lossy()),
         socket = shell_quote(st.backend.socket()),
-        mark = muster_core::tmux::SETUP_MARK,
+        mark = muster_core::session::SETUP_MARK,
     );
     let wrapper_path = dir.join(format!("{}.run.sh", card.id));
     std::fs::write(&wrapper_path, wrapper).map_err(muster_core::util::internal)?;
@@ -1140,9 +1171,10 @@ pub(crate) fn card_files(st: &State, card_id: &str) -> Vec<std::path::PathBuf> {
     vec![
         crate::scrollback::path(st, card_id),
         setup.join(format!("{card_id}.sh")),
+        setup.join(format!("{card_id}.ps1")),
         setup.join(format!("{card_id}.run.sh")),
         setup.join(format!("{card_id}.restore.sh")),
-        st.home.join("exit").join(muster_core::tmux::session_name(card_id)),
+        st.home.join("exit").join(muster_core::session::session_name(card_id)),
     ]
 }
 
@@ -1157,7 +1189,7 @@ fn remove_card_files(st: &State, card_id: &str) {
 fn check_claude_permission_hooks(st: &State) {
     let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".claude")));
+        .or_else(|| muster_core::util::home_dir().map(|h| h.join(".claude")));
     let has = dir
         .and_then(|d| std::fs::read_to_string(d.join("settings.json")).ok())
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
@@ -1203,8 +1235,19 @@ async fn refresh_activity(st: &Arc<State>) {
     }
 }
 
+/// Agent command name → its full path. Windows shells add nothing to `PATH`.
+#[cfg(windows)]
+async fn find_installed(_shell: String) -> HashMap<String, PathBuf> {
+    agents::AGENTS
+        .iter()
+        .filter_map(|a| a.command)
+        .filter_map(|cmd| Some((cmd.to_string(), muster_core::winhost::launch::find_program(cmd)?)))
+        .collect()
+}
+
 /// Resolves which agent commands are on the login shell's PATH (run once).
 /// Agent command name → its full path on the login shell's PATH.
+#[cfg(unix)]
 async fn find_installed(shell: String) -> HashMap<String, PathBuf> {
     let run = tokio::process::Command::new(&shell)
         .args(["-l", "-i", "-c", "echo \"MUSTER-PATH:$PATH\""])

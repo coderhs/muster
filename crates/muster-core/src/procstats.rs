@@ -22,6 +22,73 @@ pub use linux::{all_pids, started, usage};
 use mac::parent_of;
 #[cfg(target_os = "macos")]
 pub use mac::{all_pids, started, usage};
+#[cfg(windows)]
+pub use win::usage;
+#[cfg(windows)]
+use win::{started_at, table};
+
+/// Windows: a snapshot of all processes, then each one's own counters. Memory is what the
+/// process has committed for itself.
+#[cfg(windows)]
+mod win {
+    use super::Usage;
+    use crate::win::{open, times};
+    use std::mem::{size_of, zeroed};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    };
+
+    /// `(pid, parent, name)` of every process.
+    pub fn table() -> Vec<(i32, i32, String)> {
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap == INVALID_HANDLE_VALUE {
+            return vec![];
+        }
+        let snap = unsafe { OwnedHandle::from_raw_handle(snap) };
+        let mut e: PROCESSENTRY32W = unsafe { zeroed() };
+        e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut out = Vec::new();
+        let mut more = unsafe { Process32FirstW(snap.as_raw_handle(), &mut e) } != 0;
+        while more {
+            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
+            let name = String::from_utf16_lossy(&e.szExeFile[..len]);
+            out.push((e.th32ProcessID as i32, e.th32ParentProcessID as i32, name));
+            more = unsafe { Process32NextW(snap.as_raw_handle(), &mut e) } != 0;
+        }
+        out
+    }
+
+    pub fn usage(pid: i32) -> Option<Usage> {
+        let h = open(u32::try_from(pid).ok()?)?;
+        let mut m: PROCESS_MEMORY_COUNTERS_EX = unsafe { zeroed() };
+        let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let ptr = (&raw mut m).cast::<PROCESS_MEMORY_COUNTERS>();
+        if unsafe { K32GetProcessMemoryInfo(h.as_raw_handle(), ptr, size) } == 0 {
+            return None;
+        }
+        Some(Usage { footprint: m.PrivateUsage as u64, cpu_ns: times(&h)?.1 * 100 })
+    }
+
+    /// When a process was created, in 100 ns units since 1601.
+    pub fn started_at(pid: i32) -> Option<u64> {
+        crate::win::created(u32::try_from(pid).ok()?)
+    }
+}
+
+/// When a process started (seconds since the epoch) and its short name.
+#[cfg(windows)]
+pub fn started(pid: i32) -> Option<(i64, String)> {
+    const EPOCH: i64 = 11_644_473_600;
+    let at = started_at(pid)?;
+    let name = table().into_iter().find(|(p, ..)| *p == pid)?.2;
+    let name = name.strip_suffix(".exe").unwrap_or(&name).to_string();
+    Some(((at / 10_000_000) as i64 - EPOCH, name))
+}
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -196,6 +263,18 @@ pub struct ProcTable {
 }
 
 impl ProcTable {
+    #[cfg(windows)]
+    pub fn read() -> ProcTable {
+        let mut parent = HashMap::new();
+        let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
+        for (pid, pp, _) in table() {
+            parent.insert(pid, pp);
+            children.entry(pp).or_default().push(pid);
+        }
+        ProcTable { parent, children, session: HashMap::new() }
+    }
+
+    #[cfg(unix)]
     pub fn read() -> ProcTable {
         let mut parent = HashMap::new();
         let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
@@ -221,7 +300,14 @@ impl ProcTable {
         while let Some(p) = stack.pop() {
             if seen.insert(p) {
                 if let Some(c) = self.children.get(&p) {
+                    #[cfg(unix)]
                     stack.extend(c);
+                    // Windows keeps the pid of a parent that ended, and gives it to
+                    // another process: a child is younger than its parent.
+                    #[cfg(windows)]
+                    if let Some(at) = started_at(p) {
+                        stack.extend(c.iter().filter(|&&c| started_at(c).is_some_and(|t| t >= at)));
+                    }
                 }
             }
         }
@@ -257,7 +343,14 @@ mod tests {
         let me = std::process::id() as i32;
         let u = usage(me).unwrap();
         assert!(u.footprint > 0);
+        #[cfg(unix)]
         let mut child = std::process::Command::new("/bin/sleep").arg("5").spawn().unwrap();
+        #[cfg(windows)]
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "5", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
         let t = ProcTable::read();
         let tree = t.tree(me);
         assert!(tree.contains(&me));

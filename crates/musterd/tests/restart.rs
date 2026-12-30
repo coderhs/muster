@@ -3,6 +3,8 @@
 //!
 //! Uses a temporary MUSTER_HOME and a unique `muster-test-*` tmux socket,
 //! and kills only that tmux server.
+// These drive sh scripts and tmux; `windows.rs` has the Windows counterparts.
+#![cfg(unix)]
 
 mod common;
 

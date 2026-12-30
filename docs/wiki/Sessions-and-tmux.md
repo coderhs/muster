@@ -28,6 +28,23 @@ Closing the card detaches the client. The agent keeps running.
 | App update | Keep running. |
 | Mac restarts | Processes are gone. Cards are marked restorable: Restore replays the saved scrollback and resumes the agent's conversation by its session id. |
 
+## On Windows
+
+Windows has no tmux, so Muster keeps sessions itself. Each card has a background process,
+`muster-session-….exe`, that owns the card's terminal (a Windows pseudo console), keeps its
+scrollback and lets the daemon attach to it. Everything in the table above holds there too.
+
+- The process runs from a copy of `musterd.exe` in `%LOCALAPPDATA%\MusterData\host`, so an
+  update can replace the installed files while sessions run.
+- It listens on 127.0.0.1 only and answers only to a random token, which is kept in
+  `host\m-<cardId>.json` with the port.
+- Ending a card's session ends every program started in it.
+- Shell cards open PowerShell 7 if it is installed, else Windows PowerShell. Set
+  `MUSTER_SHELL` to the path of another shell to change that.
+- `muster attach <card>` works as elsewhere; Ctrl-] detaches.
+
+The rest of this page is about tmux.
+
 ## Environment inside a card
 
 Every session gets:

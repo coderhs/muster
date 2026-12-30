@@ -57,7 +57,7 @@ pub fn settings_json(h: &HookConfig, user_statusline: Option<&Value>) -> Value {
     if h.capture_statusline {
         let mut sl = json!({
             "type": "command",
-            "command": format!("{} statusline", crate::types::shell_quote(&bin)),
+            "command": format!("{} statusline", crate::adapter::hook_command(&bin)),
         });
         // Keep the look of the user's own status line.
         for key in ["padding", "refreshInterval", "hideVimModeIndicator"] {

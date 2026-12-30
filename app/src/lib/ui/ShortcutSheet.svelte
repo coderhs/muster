@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isMac, keyText } from "../os";
+  import { isMac, isWindows, keyText } from "../os";
   import { useApp } from "../state/context";
   import Dialog from "./Dialog.svelte";
 
@@ -50,7 +50,9 @@
               ["⌘K", "Clear the terminal (while it has focus)"],
               ["⌘← ⌘→  ⌥← ⌥→", "Line start / end, word left / right"],
             ]
-          : [["⇧⌘C  ⇧⌘V", "Copy / paste in the terminal"]]) as Array<[string, string]>),
+          : isWindows()
+            ? [["⌘C  ⌘V", "Copy the selection / paste in the terminal (without a selection ⌘C is sent to the program)"]]
+            : [["⇧⌘C  ⇧⌘V", "Copy / paste in the terminal"]]) as Array<[string, string]>),
         ["⇧↵", "New line without sending (agents)"],
         ["⌘-click a path", "Show the file at that line (a plain click in the chat)"],
       ],

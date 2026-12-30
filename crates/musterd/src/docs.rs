@@ -118,8 +118,8 @@ fn existing(root: &Path, rel: &str) -> Result<PathBuf> {
         return Err(invalid(format!("{rel} is not a documentation file of this project")));
     }
     let missing = || not_found("document", rel);
-    let root = std::fs::canonicalize(root).map_err(|_| missing())?;
-    let file = std::fs::canonicalize(root.join(path)).map_err(|_| missing())?;
+    let root = muster_core::util::canonical(root).map_err(|_| missing())?;
+    let file = muster_core::util::canonical(root.join(path)).map_err(|_| missing())?;
     // A link may lead out of the project; that file is not the project's to show.
     if !file.starts_with(&root) || !file.is_file() {
         return Err(missing());
@@ -155,7 +155,8 @@ fn listed(rel: &str) -> bool {
     if parts.len() == 2 && parts[0] == CLAUDE_DIR {
         return kind(rel) == DocKind::Claude;
     }
-    if parts.iter().any(|p| p.starts_with('.') || *p == ".." || p.contains('\\')) {
+    if parts.iter().any(|p| p.starts_with('.') || *p == ".." || p.contains('\\') || (cfg!(windows) && p.contains(':')))
+    {
         return false;
     }
     parts.len() == 1 || (DOC_DIRS.iter().any(|d| parts[0].eq_ignore_ascii_case(d)) && parts.len() <= MAX_DEPTH + 2)
@@ -173,7 +174,8 @@ pub fn write(root: &Path, rel: &str, content: &str, create: bool, expected: Opti
     }
     let io = |e: std::io::Error| invalid(format!("{rel}: {e}"));
     let target = if create {
-        let root = std::fs::canonicalize(root).map_err(|_| not_found("project folder", &root.to_string_lossy()))?;
+        let root =
+            muster_core::util::canonical(root).map_err(|_| not_found("project folder", &root.to_string_lossy()))?;
         let file = root.join(rel);
         let parent = file.parent().unwrap_or(&root).to_path_buf();
         // The folders that exist already must be the project's own, not a link out of it.
@@ -181,7 +183,7 @@ pub fn write(root: &Path, rel: &str, content: &str, create: bool, expected: Opti
         while !have.exists() {
             have.pop();
         }
-        let inside = |p: &Path| std::fs::canonicalize(p).is_ok_and(|c| c.starts_with(&root));
+        let inside = |p: &Path| muster_core::util::canonical(p).is_ok_and(|c| c.starts_with(&root));
         if !inside(&have) {
             return Err(invalid(format!("{rel} is outside the project")));
         }
@@ -225,6 +227,7 @@ pub fn write(root: &Path, rel: &str, content: &str, create: bool, expected: Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::test_link;
     use muster_proto::ErrorCode;
 
     fn project(files: &[&str]) -> std::path::PathBuf {
@@ -303,12 +306,13 @@ mod tests {
             assert_eq!(read(&proj, bad).unwrap_err().code, ErrorCode::Invalid, "{bad}");
         }
         assert_eq!(read(&proj, "docs/none.md").unwrap_err().code, ErrorCode::NotFound);
-        std::os::unix::fs::symlink(root.join("outside.md"), proj.join("docs/link.md")).unwrap();
-        assert_eq!(read(&proj, "docs/link.md").unwrap_err().code, ErrorCode::NotFound);
-        // A link that stays inside the project is read.
-        std::os::unix::fs::symlink(proj.join("docs/a.md"), proj.join("CLAUDE.md")).unwrap();
-        assert_eq!(read(&proj, "CLAUDE.md").unwrap().0, "# proj/docs/a.md\n");
-        assert_eq!(list(&proj).0[0].path, "CLAUDE.md");
+        if test_link(&root.join("outside.md"), &proj.join("docs/link.md")) {
+            assert_eq!(read(&proj, "docs/link.md").unwrap_err().code, ErrorCode::NotFound);
+            // A link that stays inside the project is read.
+            test_link(&proj.join("docs/a.md"), &proj.join("CLAUDE.md"));
+            assert_eq!(read(&proj, "CLAUDE.md").unwrap().0, "# proj/docs/a.md\n");
+            assert_eq!(list(&proj).0[0].path, "CLAUDE.md");
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -365,15 +369,16 @@ mod tests {
             ErrorCode::Invalid
         );
         // A link to another file of the project is written through, and stays a link.
-        std::os::unix::fs::symlink(proj.join("docs/a.md"), proj.join("CLAUDE.md")).unwrap();
-        write(&proj, "CLAUDE.md", "shared", false, None).unwrap();
-        assert_eq!(read(&proj, "docs/a.md").unwrap().0, "shared");
-        assert!(std::fs::symlink_metadata(proj.join("CLAUDE.md")).unwrap().file_type().is_symlink());
-        // Nothing is written through a link that leaves the project.
-        std::os::unix::fs::symlink(root.join("outside/x.md"), proj.join("docs/out.md")).unwrap();
-        assert_eq!(write(&proj, "docs/out.md", "x", false, None).unwrap_err().code, ErrorCode::NotFound);
+        if test_link(&proj.join("docs/a.md"), &proj.join("CLAUDE.md")) {
+            write(&proj, "CLAUDE.md", "shared", false, None).unwrap();
+            assert_eq!(read(&proj, "docs/a.md").unwrap().0, "shared");
+            assert!(std::fs::symlink_metadata(proj.join("CLAUDE.md")).unwrap().file_type().is_symlink());
+            // Nothing is written through a link that leaves the project.
+            test_link(&root.join("outside/x.md"), &proj.join("docs/out.md"));
+            assert_eq!(write(&proj, "docs/out.md", "x", false, None).unwrap_err().code, ErrorCode::NotFound);
+        }
         std::fs::remove_dir_all(proj.join("docs")).unwrap();
-        std::os::unix::fs::symlink(root.join("outside"), proj.join("docs")).unwrap();
+        test_link(&root.join("outside"), &proj.join("docs"));
         assert_eq!(write(&proj, "docs/new.md", "x", true, None).unwrap_err().code, ErrorCode::Invalid);
         assert_eq!(write(&proj, "docs/sub/new.md", "x", true, None).unwrap_err().code, ErrorCode::Invalid);
         assert_eq!(std::fs::read_dir(root.join("outside")).unwrap().count(), 1);

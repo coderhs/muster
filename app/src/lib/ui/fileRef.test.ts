@@ -68,3 +68,21 @@ describe("file references", () => {
     expect([q.start, q.end]).toEqual([3, 15]);
   });
 });
+
+describe("Windows paths", () => {
+  const paths = (t: string, win: boolean) => findRefs(t, true, win).map((r) => [r.path, r.line]);
+  it("reads a path with a drive everywhere", () => {
+    for (const win of [true, false]) {
+      expect(paths("see C:\\Users\\me\\a.rs:12 and D:/x/y.ts", win)).toEqual([
+        ["C:\\Users\\me\\a.rs", 12],
+        ["D:/x/y.ts", undefined],
+      ]);
+    }
+  });
+  it("reads relative backslash paths only on Windows", () => {
+    expect(paths("src\\lib\\a.rs:3", true)).toEqual([["src\\lib\\a.rs", 3]]);
+    expect(paths(".\\a.rs", true)).toEqual([[".\\a.rs", undefined]]);
+    expect(paths("src/lib/a.rs:3", true)).toEqual([["src/lib/a.rs", 3]]);
+    expect(paths("src\\lib\\a.rs:3", false)).not.toEqual([["src\\lib\\a.rs", 3]]);
+  });
+});

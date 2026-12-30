@@ -6,6 +6,7 @@ mod context;
 mod docs;
 mod files;
 mod idle;
+#[cfg(target_os = "macos")]
 mod launchd;
 mod remote;
 mod rename;
@@ -14,16 +15,16 @@ mod server;
 mod state;
 mod stats;
 mod summarize;
+mod sys;
 mod usage;
 
 use std::io::Write;
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use muster_core::session::SessionBackend;
 use muster_core::store::Store;
-use muster_core::tmux::{SessionBackend, TmuxBackend};
 use muster_core::util::{hex, random_bytes};
+use muster_core::Backend;
 use tokio::net::TcpListener;
 
 #[macro_export]
@@ -47,44 +48,11 @@ fn log_max_bytes() -> u64 {
     std::env::var("MUSTER_LOG_MAX_BYTES").ok().and_then(|v| v.parse().ok()).unwrap_or(5 * 1024 * 1024)
 }
 
-/// The file stderr goes to.
-#[cfg(target_os = "macos")]
-fn stderr_path() -> Option<PathBuf> {
-    let mut buf = vec![0u8; libc::PATH_MAX as usize];
-    if unsafe { libc::fcntl(2, libc::F_GETPATH, buf.as_mut_ptr()) } != 0 {
-        return None;
-    }
-    let len = buf.iter().position(|&b| b == 0).unwrap_or(0);
-    Some(PathBuf::from(String::from_utf8_lossy(&buf[..len]).into_owned()))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn stderr_path() -> Option<PathBuf> {
-    std::fs::read_link("/proc/self/fd/2").ok()
-}
-
 /// When stderr is a regular file (launchd or the app redirect it) larger than the
 /// limit, it is renamed to `<name>.1` (replacing an older one) and a fresh file takes
 /// its place, so the log never grows without bound.
 pub fn rotate_log() {
-    let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::fstat(2, &mut st) } != 0 || (st.st_mode & libc::S_IFMT) != libc::S_IFREG {
-        return;
-    }
-    if (st.st_size as u64) <= log_max_bytes() {
-        return;
-    }
-    let Some(path) = stderr_path() else { return };
-    let mut old = path.clone().into_os_string();
-    old.push(".1");
-    if std::fs::rename(&path, &old).is_err() {
-        return;
-    }
-    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&path) {
-        unsafe {
-            libc::dup2(f.as_raw_fd(), 2);
-        }
-    }
+    sys::rotate_stderr(log_max_bytes());
 }
 
 pub fn timestamp() -> String {
@@ -97,7 +65,8 @@ const USAGE: &str = "usage: musterd [run | install-agent | uninstall-agent | pri
 
 Environment:
   MUSTER_HOME          data directory (default ~/Library/Application Support/Muster,
-                       or ~/.local/share/muster on Linux)
+                       ~/.local/share/muster on Linux,
+                       %LOCALAPPDATA%\\MusterData on Windows)
   MUSTER_PORT          fixed port to listen on (default: ephemeral)
   MUSTER_TMUX_SOCKET   tmux socket name, must start with \"muster\" (default muster)
   MUSTER_TMUX          path to the tmux binary";
@@ -107,7 +76,7 @@ pub fn cli_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("MUSTER_CLI_BIN").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
     }
-    let p = std::env::current_exe().ok()?.parent()?.join("muster");
+    let p = std::env::current_exe().ok()?.parent()?.join(format!("muster{}", std::env::consts::EXE_SUFFIX));
     p.is_file().then_some(p)
 }
 
@@ -115,7 +84,7 @@ pub fn muster_home() -> PathBuf {
     if let Some(h) = std::env::var_os("MUSTER_HOME").filter(|h| !h.is_empty()) {
         return PathBuf::from(h);
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
+    let home = muster_core::util::home_dir().unwrap_or_else(std::env::temp_dir);
     default_home(&home)
 }
 
@@ -124,22 +93,40 @@ fn default_home(home: &Path) -> PathBuf {
     home.join("Library/Application Support/Muster")
 }
 
+/// The same rule in the daemon, the CLI and the app. (`%LOCALAPPDATA%\\Muster` is where
+/// the installer puts the program.)
+#[cfg(windows)]
+fn default_home(home: &Path) -> PathBuf {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute());
+    local.unwrap_or_else(|| home.join("AppData").join("Local")).join("MusterData")
+}
+
 /// The same rule in the daemon, the CLI and the app.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn default_home(home: &Path) -> PathBuf {
     let xdg = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
     xdg.unwrap_or_else(|| home.join(".local/share")).join("muster")
 }
 
 fn main() {
+    #[cfg(windows)]
+    sys::extend_path();
     let arg = std::env::args().nth(1);
     let result = match arg.as_deref() {
         None | Some("run") => run(),
         Some("install-agent" | "uninstall-agent" | "print-plist") if !cfg!(target_os = "macos") => {
             Err("this command manages a launchd agent, which is macOS only; the app starts the daemon itself".into())
         }
+        // A card's session, started by the daemon (see `muster_core::winhost`).
+        #[cfg(windows)]
+        Some("session-host") => muster_core::winhost::host::run(),
+        #[cfg(windows)]
+        Some("stop") => stop(),
+        #[cfg(target_os = "macos")]
         Some("install-agent") => launchd::install(),
+        #[cfg(target_os = "macos")]
         Some("uninstall-agent") => launchd::uninstall(),
+        #[cfg(target_os = "macos")]
         Some("print-plist") => {
             print!("{}", launchd::plist());
             Ok(())
@@ -160,18 +147,38 @@ fn main() {
     }
 }
 
+/// `musterd stop`, for the installer: asks the running daemon to stop and waits for it.
+/// Sessions keep running.
+#[cfg(windows)]
+fn stop() -> Result<(), String> {
+    use muster_core::win::{created, request_stop};
+    let text = std::fs::read_to_string(muster_home().join("daemon.json")).unwrap_or_default();
+    let info: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    let Some(pid) = info["pid"].as_u64().map(|p| p as u32) else { return Ok(()) };
+    let Some(at) = created(pid) else { return Ok(()) };
+    if !request_stop(pid) {
+        return Ok(()); // No daemon: another program has its pid now.
+    }
+    for _ in 0..200 {
+        if created(pid) != Some(at) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Err(format!("the daemon (pid {pid}) did not stop"))
+}
+
 /// Takes an exclusive lock on `daemon.lock`; held for the life of the process.
 fn lock_home(home: &Path) -> Result<std::fs::File, String> {
     let path = home.join("daemon.lock");
-    let f = std::fs::OpenOptions::new()
+    let f = sys::private_file()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .mode(0o600)
         .open(&path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    if !sys::try_lock(&f) {
         let owner = std::fs::read_to_string(home.join("daemon.json")).unwrap_or_default();
         return Err(format!("another musterd is already running for {} {}", home.display(), owner.trim()));
     }
@@ -182,21 +189,20 @@ fn ensure_token(home: &Path) -> Result<String, String> {
     let path = home.join("token");
     match std::fs::read_to_string(&path) {
         Ok(t) if !t.trim().is_empty() => {
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            let _ = sys::make_private(&path, 0o600);
             return Ok(t.trim().to_string());
         }
         _ => {}
     }
     let token = hex(&random_bytes(32));
-    let mut f = std::fs::OpenOptions::new()
+    let mut f = sys::private_file()
         .create(true)
         .write(true)
         .truncate(true)
-        .mode(0o600)
         .open(&path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     f.write_all(token.as_bytes()).map_err(|e| e.to_string())?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    sys::make_private(&path, 0o600).map_err(|e| e.to_string())?;
     Ok(token)
 }
 
@@ -215,14 +221,14 @@ fn write_daemon_json(home: &Path, port: u16) -> Result<(), String> {
 fn run() -> Result<(), String> {
     let home = muster_home();
     std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
-    let _ = std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700));
+    let _ = sys::make_private(&home, 0o700);
     rotate_log();
     let _lock = lock_home(&home)?;
     let token = ensure_token(&home)?;
     let mut store = Store::open(&home.join("muster.db")).map_err(|e| e.to_string())?;
     let _ = store.prune_activity();
     let socket = std::env::var("MUSTER_TMUX_SOCKET").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "muster".into());
-    let backend = TmuxBackend::new(&home, &socket).map_err(|e| e.to_string())?;
+    let backend = Backend::new(&home, &socket).map_err(|e| e.to_string())?;
     let port: u16 = match std::env::var("MUSTER_PORT") {
         Ok(p) if !p.is_empty() => p.parse().map_err(|_| format!("bad MUSTER_PORT {p:?}"))?,
         _ => 0,
@@ -286,16 +292,8 @@ fn run() -> Result<(), String> {
         tokio::spawn(server::serve(state.clone(), listener));
         remote::init(&state).await;
 
-        use tokio::signal::unix::{signal, SignalKind};
-        let mut term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
-        let mut int = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
-        let mut hup = signal(SignalKind::hangup()).map_err(|e| e.to_string())?;
-        tokio::select! {
-            _ = term.recv() => {}
-            _ = int.recv() => {}
-            _ = hup.recv() => {}
-        }
-        log!("shutting down; sessions keep running in tmux");
+        sys::stop_requested().await?;
+        log!("shutting down; sessions keep running");
         state.scrollback.save_changed(&state).await;
         // Leave nothing of ours behind in tmux but the card sessions themselves.
         state.backend.stop_control_clients().await;

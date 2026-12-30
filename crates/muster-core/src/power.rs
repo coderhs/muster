@@ -5,7 +5,7 @@
 //! resident pages to the daemon for its whole life, while the child exists only while
 //! cards run and exits by itself if the daemon dies.
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn inhibitor() -> std::process::Command {
     let mut c = std::process::Command::new("/usr/bin/caffeinate");
     c.args(["-i", "-w", &std::process::id().to_string()]);
@@ -23,9 +23,52 @@ fn inhibitor() -> std::process::Command {
     c
 }
 
+/// Windows: `SetThreadExecutionState` lasts as long as the thread that set it.
+#[cfg(windows)]
+pub struct Assertion(Option<std::sync::mpsc::Sender<()>>);
+
+#[cfg(windows)]
+impl Assertion {
+    /// Prevents idle system sleep (the display may still sleep) until dropped.
+    pub fn prevent_idle_sleep() -> Option<Assertion> {
+        use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        std::thread::Builder::new()
+            .name("keep-awake".into())
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+                let _ = rx.recv();
+                unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+            })
+            .ok()?;
+        Some(Assertion(Some(tx)))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Assertion {
+    fn drop(&mut self) {
+        self.0.take();
+    }
+}
+
+/// `(on_battery, percent)`; a computer without a battery gives `(false, None)`.
+#[cfg(windows)]
+pub async fn battery() -> Option<(bool, Option<u32>)> {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut s: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    if unsafe { GetSystemPowerStatus(&mut s) } == 0 {
+        return None;
+    }
+    Some((s.ACLineStatus == 0, (s.BatteryLifePercent <= 100).then_some(s.BatteryLifePercent as u32)))
+}
+
 /// A held assertion; released on drop.
+#[cfg(unix)]
 pub struct Assertion(std::process::Child);
 
+#[cfg(unix)]
 impl Assertion {
     /// Prevents idle system sleep (the display may still sleep) until dropped.
     pub fn prevent_idle_sleep() -> Option<Assertion> {
@@ -43,6 +86,7 @@ impl Assertion {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Assertion {
     fn drop(&mut self) {
         #[cfg(target_os = "linux")]
@@ -77,7 +121,7 @@ fn power_supplies(dir: &std::path::Path) -> (bool, Option<u32>) {
 
 /// `(on_battery, percent)` from `pmset -g batt`; `None` when it cannot be read (or
 /// the Mac has no battery and is on AC, reported as `(false, None)`).
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 pub async fn battery() -> Option<(bool, Option<u32>)> {
     let out = tokio::process::Command::new("/usr/bin/pmset").args(["-g", "batt"]).output().await.ok()?;
     Some(parse_pmset(&String::from_utf8_lossy(&out.stdout)))

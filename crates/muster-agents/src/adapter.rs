@@ -13,7 +13,8 @@ use crate::types::*;
 pub struct HookConfig {
     /// Absolute path of the `muster-hook` binary.
     pub hook_bin: PathBuf,
-    /// Unix socket the receiver listens on (keep the path under ~100 bytes: macOS limits
+    /// Where the receiver listens: a Unix socket, or on Windows a file naming a loopback
+    /// port (see [`crate::HookReceiver::bind`]). (On Unix keep the path under ~100 bytes: macOS limits
     /// `sun_path` to 104).
     pub sock: PathBuf,
     /// A directory the adapter may write generated files into (e.g.
@@ -334,14 +335,93 @@ impl Default for AdapterRegistry {
 
 /// Look `name` up on `PATH`.
 pub fn find_on_path(name: &str) -> Option<PathBuf> {
-    if name.contains('/') {
-        let p = PathBuf::from(name);
-        return is_executable(&p).then_some(p);
+    if name.contains('/') || (cfg!(windows) && name.contains('\\')) {
+        return runnable(PathBuf::from(name));
     }
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| is_executable(p))
+    std::env::split_paths(&path).find_map(|d| runnable(d.join(name)))
 }
 
+#[cfg(unix)]
+fn runnable(p: PathBuf) -> Option<PathBuf> {
+    is_executable(&p).then_some(p)
+}
+
+/// `p`, or `p` with one of the endings Windows runs. npm puts a `.cmd` beside an
+/// extensionless script that only a Unix shell can run.
+#[cfg(windows)]
+fn runnable(p: PathBuf) -> Option<PathBuf> {
+    const EXTS: [&str; 4] = ["exe", "com", "cmd", "bat"];
+    if p.extension().is_some_and(|e| EXTS.iter().any(|x| e.eq_ignore_ascii_case(x))) {
+        return p.is_file().then_some(p);
+    }
+    EXTS.iter().map(|e| PathBuf::from(format!("{}.{e}", p.display()))).find(|p| p.is_file())
+}
+
+/// The user's home folder: `$HOME`, or `%USERPROFILE%` on Windows, which is where the
+/// agents look there whatever a Unix-like shell set `HOME` to.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+/// `bin` as the first word of a hook command line. On Windows an agent may run it with
+/// Git Bash, PowerShell or cmd.exe, which agree only on a path with `/` and no spaces;
+/// a path with spaces is replaced by its short (8.3) form.
+pub fn hook_command(bin: &str) -> String {
+    #[cfg(unix)]
+    return shell_quote(bin);
+    #[cfg(windows)]
+    {
+        let plain = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./\\:~".contains(&b));
+        let short = if plain(bin) { None } else { short_path(bin) };
+        let p = short.as_deref().unwrap_or(bin).replace('\\', "/");
+        if plain(&p) {
+            p
+        } else {
+            format!("\"{p}\"")
+        }
+    }
+}
+
+/// A program's path that needs no quotes in a shell command, where there is one.
+pub fn plain_path(p: &str) -> String {
+    if cfg!(windows) {
+        hook_command(p).trim_matches('"').to_string()
+    } else {
+        p.to_string()
+    }
+}
+
+#[cfg(windows)]
+fn short_path(p: &str) -> Option<String> {
+    let w: Vec<u16> = p.encode_utf16().chain([0]).collect();
+    let mut buf = [0u16; 1024];
+    let n = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(w.as_ptr(), buf.as_mut_ptr(), buf.len() as u32)
+    } as usize;
+    (n > 0 && n < buf.len()).then(|| String::from_utf16_lossy(&buf[..n]))
+}
+
+/// Fills `b` with random bytes from the system.
+pub(crate) fn fill_random(b: &mut [u8]) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom")?.read_exact(b)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
+        let n = b.len() as u32;
+        let r = unsafe { BCryptGenRandom(std::ptr::null_mut(), b.as_mut_ptr(), n, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+        if r < 0 {
+            return Err(io::Error::other("BCryptGenRandom failed"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
 fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
@@ -354,9 +434,8 @@ pub fn now_ms() -> u64 {
 
 /// A new per-launch hook secret: 32 random bytes, hex.
 pub fn new_hook_secret() -> String {
-    use std::io::Read;
     let mut b = [0u8; 32];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).expect("read /dev/urandom");
+    fill_random(&mut b).expect("random bytes");
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 

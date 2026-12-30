@@ -2,7 +2,7 @@
 //!
 //! The shell starts `musterd run` when no live daemon owns `$MUSTER_HOME`, detaches it
 //! into its own process group so it outlives the app, and replaces an outdated daemon
-//! gracefully with `SIGTERM` (tmux sessions survive) when the running version differs
+//! gracefully (`SIGTERM`, on Windows an event; sessions survive) when the running version differs
 //! from the app's version. The daemon's own lock on `daemon.lock` is the final guard
 //! against two daemons.
 
@@ -17,7 +17,8 @@ pub fn muster_home() -> Result<PathBuf, String> {
     if let Some(h) = std::env::var_os("MUSTER_HOME").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(h));
     }
-    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = std::env::var_os(var).ok_or_else(|| format!("{var} is not set"))?;
     Ok(default_home(Path::new(&home)))
 }
 
@@ -26,8 +27,16 @@ fn default_home(home: &Path) -> PathBuf {
     home.join("Library/Application Support/Muster")
 }
 
+/// The same rule in the daemon, the CLI and the app. (`%LOCALAPPDATA%\\Muster` is where
+/// the installer puts the program.)
+#[cfg(windows)]
+fn default_home(home: &Path) -> PathBuf {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute());
+    local.unwrap_or_else(|| home.join("AppData").join("Local")).join("MusterData")
+}
+
 /// The same rule in the daemon, the CLI and the app.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn default_home(home: &Path) -> PathBuf {
     let xdg = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
     xdg.unwrap_or_else(|| home.join(".local/share")).join("muster")
@@ -52,6 +61,10 @@ pub fn read_token(home: &Path) -> Result<String, String> {
     Ok(std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?.trim().to_string())
 }
 
+#[cfg(windows)]
+use crate::win::pid_alive;
+
+#[cfg(unix)]
 fn pid_alive(pid: i32) -> bool {
     if pid <= 0 {
         return false;
@@ -83,15 +96,18 @@ fn is_current_version(dj: &DaemonJson) -> bool {
     dj.version.as_deref() == Some(env!("CARGO_PKG_VERSION"))
 }
 
-/// Gracefully stops a verified `musterd` process with `SIGTERM` and waits up to 5 s
+/// Gracefully stops a verified `musterd` process and waits up to 5 s
 /// for it to finish saving scrollback, remove `daemon.json`, and release `daemon.lock`.
 fn stop_musterd(pid: i32) -> bool {
     if !pid_alive(pid) || !is_musterd(pid) {
         return true;
     }
+    #[cfg(unix)]
     unsafe {
         libc::kill(pid, libc::SIGTERM);
     }
+    #[cfg(windows)]
+    crate::win::request_stop(pid);
     for _ in 0..100 {
         if !pid_alive(pid) {
             return true;
@@ -111,7 +127,13 @@ fn is_musterd(pid: i32) -> bool {
 }
 
 /// Guards against a stale daemon.json whose pid now belongs to another program.
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn is_musterd(pid: i32) -> bool {
+    crate::win::program_name(pid).is_some_and(|n| n.eq_ignore_ascii_case("musterd.exe"))
+}
+
+/// Guards against a stale daemon.json whose pid now belongs to another program.
+#[cfg(target_os = "macos")]
 fn is_musterd(pid: i32) -> bool {
     let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
@@ -126,6 +148,7 @@ fn is_musterd(pid: i32) -> bool {
 /// Locates a Muster binary: `$MUSTER_BIN_DIR`, then beside the app executable (the
 /// bundled copies in Contents/MacOS), then, in debug builds, the repository's `target/`.
 pub fn find_binary(name: &str) -> Option<PathBuf> {
+    let name = &format!("{name}{}", std::env::consts::EXE_SUFFIX);
     if let Some(dir) = std::env::var_os("MUSTER_BIN_DIR").filter(|v| !v.is_empty()) {
         let p = PathBuf::from(dir).join(name);
         return p.is_file().then_some(p);
@@ -142,7 +165,8 @@ pub fn find_binary(name: &str) -> Option<PathBuf> {
         for profile in ["debug", "release"] {
             let p = repo.join("target").join(profile).join(name);
             if p.is_file() {
-                return p.canonicalize().ok();
+                // Windows would answer with a `\\?\` path.
+                return if cfg!(windows) { Some(p) } else { p.canonicalize().ok() };
             }
         }
     }
@@ -211,11 +235,12 @@ pub fn ensure_running(explicit: bool) -> Result<Ensure, String> {
     cmd.arg("run").env("MUSTER_HOME", &home).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::from(log));
     if let Some(dir) = bin.parent() {
         // Lets the daemon find muster-hook beside itself however it looks it up.
-        let hook = dir.join("muster-hook");
+        let hook = dir.join(format!("muster-hook{}", std::env::consts::EXE_SUFFIX));
         if hook.is_file() {
             cmd.env("MUSTER_HOOK_BIN", hook);
         }
     }
+    #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         // Own session (and so own process group, no controlling terminal): signals to the
@@ -229,7 +254,19 @@ pub fn ensure_running(explicit: bool) -> Result<Ensure, String> {
             });
         }
     }
-    let mut child = cmd.spawn().map_err(|e| format!("cannot start {}: {e}", bin.display()))?;
+    #[cfg(unix)]
+    let child = cmd.spawn();
+    // A console without a window: the programs the daemon runs share it and open none.
+    // Out of the app's job, if it is in one, so that it outlives the app.
+    #[cfg(windows)]
+    let child = {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW};
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB)
+            .spawn()
+            .or_else(|_| cmd.creation_flags(CREATE_NO_WINDOW).spawn())
+    };
+    let mut child = child.map_err(|e| format!("cannot start {}: {e}", bin.display()))?;
     *last = Some(Instant::now());
     // Reap it if it exits while we are alive, so it never lingers as a zombie.
     std::thread::Builder::new()
@@ -254,11 +291,9 @@ mod tests {
         let mismatch: DaemonJson = serde_json::from_str(r#"{"pid":123,"port":9000,"version":"0.0.1"}"#).unwrap();
         assert!(!is_current_version(&mismatch));
 
-        let current: DaemonJson = serde_json::from_str(&format!(
-            r#"{{"pid":123,"port":9000,"version":"{}"}}"#,
-            env!("CARGO_PKG_VERSION")
-        ))
-        .unwrap();
+        let current: DaemonJson =
+            serde_json::from_str(&format!(r#"{{"pid":123,"port":9000,"version":"{}"}}"#, env!("CARGO_PKG_VERSION")))
+                .unwrap();
         assert!(is_current_version(&current));
     }
 

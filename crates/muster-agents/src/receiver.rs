@@ -7,8 +7,6 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -18,6 +16,67 @@ use std::time::Duration;
 
 use crate::adapter::{now_ms, secret_eq, AdapterRegistry, AgentAdapter};
 use crate::types::*;
+
+/// Hooks connect to a Unix socket. On Windows std has none: there it is a loopback port,
+/// and the file at the socket's path holds its address. A hook must know its card's
+/// secret either way.
+#[cfg(unix)]
+mod net {
+    use std::io;
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    pub use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
+    use std::path::Path;
+
+    pub fn connect(path: &Path) -> io::Result<Stream> {
+        Stream::connect(path)
+    }
+
+    /// Whether the file at `path` is one a receiver left there.
+    pub fn is_ours(meta: &std::fs::Metadata, _path: &Path) -> bool {
+        meta.file_type().is_socket()
+    }
+
+    pub fn listen(path: &Path) -> io::Result<Listener> {
+        let l = Listener::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(l)
+    }
+}
+
+#[cfg(windows)]
+mod net {
+    use std::io;
+    use std::net::{Ipv4Addr, SocketAddr};
+    pub use std::net::{TcpListener as Listener, TcpStream as Stream};
+    use std::path::Path;
+    use std::time::Duration;
+
+    fn address(path: &Path) -> Option<SocketAddr> {
+        let a: SocketAddr = std::fs::read_to_string(path).ok()?.trim().parse().ok()?;
+        a.ip().is_loopback().then_some(a)
+    }
+
+    pub fn connect(path: &Path) -> io::Result<Stream> {
+        let a = address(path).ok_or(io::ErrorKind::NotFound)?;
+        // A refused loopback connection is otherwise retried for two seconds.
+        Stream::connect_timeout(&a, Duration::from_millis(300))
+    }
+
+    pub fn is_ours(meta: &std::fs::Metadata, path: &Path) -> bool {
+        meta.is_file() && address(path).is_some()
+    }
+
+    pub fn listen(path: &Path) -> io::Result<Listener> {
+        let l = Listener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        // Moved into place, so that a hook never reads half an address.
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, l.local_addr()?.to_string())?;
+        std::fs::rename(&tmp, path)?;
+        Ok(l)
+    }
+}
+
+use net::Stream;
 
 /// Largest envelope line accepted (the hook caps payloads at 4 MiB).
 const MAX_LINE: u64 = 6 * 1024 * 1024;
@@ -36,7 +95,7 @@ pub struct PendingPermission {
 
 struct Pending {
     info: PendingPermission,
-    stream: UnixStream,
+    stream: Stream,
     adapter: Arc<dyn AgentAdapter>,
 }
 
@@ -89,13 +148,13 @@ impl HookReceiver {
     /// owner-only, and start accepting. Events arrive on the returned channel.
     pub fn bind(path: &Path, registry: AdapterRegistry) -> io::Result<(HookReceiver, Receiver<NormalizedEvent>)> {
         if let Ok(meta) = std::fs::symlink_metadata(path) {
-            if !meta.file_type().is_socket() {
+            if !net::is_ours(&meta, path) {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     format!("{} exists and is not a socket", path.display()),
                 ));
             }
-            if UnixStream::connect(path).is_ok() {
+            if net::connect(path).is_ok() {
                 return Err(io::Error::new(
                     io::ErrorKind::AddrInUse,
                     format!("{} is in use by another receiver", path.display()),
@@ -103,8 +162,7 @@ impl HookReceiver {
             }
             std::fs::remove_file(path)?;
         }
-        let listener = UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        let listener = net::listen(path)?;
         let (tx, rx) = mpsc::channel();
         let inner = Arc::new(Inner {
             path: path.to_path_buf(),
@@ -206,7 +264,7 @@ impl HookReceiver {
         if self.inner.closed.swap(true, Ordering::SeqCst) {
             return;
         }
-        let _ = UnixStream::connect(&self.inner.path); // wake the accept loop
+        let _ = net::connect(&self.inner.path); // wake the accept loop
         let _ = std::fs::remove_file(&self.inner.path);
         for (_, p) in self.inner.pending.lock().unwrap().drain() {
             let _ = p.stream.shutdown(std::net::Shutdown::Both);
@@ -234,7 +292,7 @@ fn emit_resolved(inner: &Inner, info: &PendingPermission, request_id: &str, outc
     );
 }
 
-fn handle(inner: Arc<Inner>, stream: UnixStream) {
+fn handle(inner: Arc<Inner>, stream: Stream) {
     if inner.closed.load(Ordering::SeqCst) {
         return;
     }
@@ -360,7 +418,7 @@ fn handle(inner: Arc<Inner>, stream: UnixStream) {
     }
 }
 
-fn reply_nothing(stream: &UnixStream, wants_reply: bool) {
+fn reply_nothing(stream: &Stream, wants_reply: bool) {
     if wants_reply {
         let mut s = stream;
         let _ = s.write_all(b"\n");

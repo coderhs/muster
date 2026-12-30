@@ -2,6 +2,8 @@
 // `src/lib.rs:932-940`, `./app/main.ts:12:4`, `docs/AGENTS.md#L40-L52` or
 // `/Users/me/x.py (line 3)`, for the file viewer.
 
+import { isWindows } from "../os";
+
 export interface FileRef {
   path: string;
   line?: number;
@@ -35,9 +37,16 @@ const NAME_RE = /^(?:[A-Z][a-z]*(?:[A-Z][a-z]*)*file|Dockerfile\.[\w.-]+|LICENSE
 // or ` (lines 12-20)`.
 // A name without an ending (`bin/rails`) is matched too, and kept only when it is a
 // known kind of name or comes with both a folder and a line.
-const PATH = String.raw`(?:~\/|\.{1,2}\/|\/)?(?:[\w@+\-.]+\/)*(?:[\w@+\-.]*\.[A-Za-z][\w]{0,11}|[\w@+\-]+)`;
+// `C:\...` and `C:/...` are always read as paths; a relative path with backslashes only on
+// Windows, since elsewhere a backslash in text is more likely an escape.
+const NAME = String.raw`(?:[\w@+\-.]*\.[A-Za-z][\w]{0,11}|[\w@+\-]+)`;
+const DRIVE = String.raw`[A-Za-z]:[\\/](?:[\w@+\-.]+[\\/])*${NAME}`;
+const PATH = String.raw`(?:~\/|\.{1,2}\/|\/)?(?:[\w@+\-.]+\/)*${NAME}`;
+const WIN_PATH = String.raw`(?:~[\\/]|\.{1,2}[\\/]|\/)?(?:[\w@+\-.]+[\\/])*${NAME}`;
 const LINE = String.raw`(?::(\d+)(?:-(\d+)|:(\d+))?|#L(\d+)(?:-L?(\d+))?| \(lines? (\d+)(?:[-–](\d+))?\))?`;
-const RE = new RegExp(String.raw`(?<![\w/.~\-:@])(${PATH})${LINE}(?![\w/])`, "g");
+const pattern = (path: string) => new RegExp(String.raw`(?<![\w/\\.~\-:@])(${DRIVE}|${path})${LINE}(?![\w/\\])`, "g");
+const RE = pattern(PATH);
+const WIN_RE = pattern(WIN_PATH);
 
 const num = (s: string | undefined) => (s ? Number(s) : undefined);
 
@@ -46,20 +55,20 @@ const num = (s: string | undefined) => (s ? Number(s) : undefined);
  * counts only when `loose` is set and its ending is a known one; with a folder or a
  * line any ending counts.
  */
-export function findRefs(text: string, loose = false): FoundRef[] {
+export function findRefs(text: string, loose = false, windows = isWindows()): FoundRef[] {
   const out: FoundRef[] = [];
-  for (const m of text.matchAll(RE)) {
+  for (const m of text.matchAll(windows ? WIN_RE : RE)) {
     const path = m[1];
     const line = num(m[2] ?? m[5] ?? m[7]);
     const end = num(m[3] ?? m[6] ?? m[8]);
     // A backwards or one-line range is just its first line.
     const endLine = line !== undefined && end !== undefined && end > line ? end : undefined;
     const col = num(m[4]);
-    const name = path.slice(path.lastIndexOf("/") + 1);
+    const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
     const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
     const named = NAME_RE.test(name);
     const known = EXTS.has(ext) || named;
-    const folder = path.includes("/");
+    const folder = /[\\/]/.test(path);
     if (!ext && !named && !(folder && line !== undefined)) continue;
     // A version number or a domain is not a file: `v1.2`, `example.com`.
     if (!folder && line === undefined && !(loose && known)) continue;

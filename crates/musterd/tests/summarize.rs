@@ -3,6 +3,8 @@
 //! Started with `-p` the stand-in is the one-off summariser: it records how it was
 //! called and answers with a canned line. Started any other way it is a card's session
 //! that just sits there. The real `claude` CLI is never run.
+// These drive sh scripts and tmux; `windows.rs` has the Windows counterparts.
+#![cfg(unix)]
 
 mod common;
 

@@ -23,7 +23,7 @@ pub fn muster_home() -> PathBuf {
     if let Some(h) = std::env::var_os("MUSTER_HOME").filter(|h| !h.is_empty()) {
         return PathBuf::from(h);
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
+    let home = home_dir().unwrap_or_else(std::env::temp_dir);
     default_home(&home)
 }
 
@@ -33,7 +33,19 @@ fn default_home(home: &Path) -> PathBuf {
 }
 
 /// The same rule in the daemon, the CLI and the app.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn default_home(home: &Path) -> PathBuf {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute());
+    local.unwrap_or_else(|| home.join("AppData").join("Local")).join("MusterData")
+}
+
+/// The user's home folder.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+/// The same rule in the daemon, the CLI and the app.
+#[cfg(not(any(target_os = "macos", windows)))]
 fn default_home(home: &Path) -> PathBuf {
     let xdg = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
     xdg.unwrap_or_else(|| home.join(".local/share")).join("muster")
