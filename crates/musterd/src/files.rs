@@ -26,11 +26,14 @@ pub fn resolve(raw: &str, roots: &[PathBuf], any: bool) -> Result<(PathBuf, Stri
     // sign in there with the user's account.
     #[cfg(windows)]
     let raw = raw.strip_prefix('/').filter(|r| r.as_bytes().get(1) == Some(&b':')).unwrap_or(raw);
-    if cfg!(windows) && raw.starts_with(['/', '\\']) && raw[1..].starts_with(['/', '\\', '?']) {
-        return Err(invalid("files on other computers are not opened here"));
-    }
     let home = home_dir();
     let rest = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\").filter(|_| cfg!(windows)));
+    // (`~/` before such a path does not make it one in the home folder.)
+    let sep = ['/', '\\'];
+    let elsewhere = |p: &str| p.starts_with(sep) && p[1..].starts_with(['/', '\\', '?']);
+    if cfg!(windows) && (elsewhere(raw) || rest.is_some_and(|r| r.starts_with(sep))) {
+        return Err(invalid("files on other computers are not opened here"));
+    }
     let path = match (rest, &home) {
         (Some(rest), Some(h)) => h.join(rest),
         _ => PathBuf::from(raw),

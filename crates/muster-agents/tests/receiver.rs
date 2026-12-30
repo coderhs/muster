@@ -13,10 +13,10 @@ fn connect(path: &std::path::Path) -> std::io::Result<std::os::unix::net::UnixSt
     std::os::unix::net::UnixStream::connect(path)
 }
 
-/// On Windows the file holds a loopback address.
+/// On Windows the file holds a loopback address, then whose it is.
 #[cfg(windows)]
 fn connect(path: &std::path::Path) -> std::io::Result<std::net::TcpStream> {
-    std::net::TcpStream::connect(std::fs::read_to_string(path)?)
+    std::net::TcpStream::connect(std::fs::read_to_string(path)?.split(' ').next().unwrap())
 }
 
 fn sock_dir(tag: &str) -> PathBuf {

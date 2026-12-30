@@ -189,7 +189,10 @@ fn ensure_token(home: &Path) -> Result<String, String> {
     let path = home.join("token");
     match std::fs::read_to_string(&path) {
         Ok(t) if !t.trim().is_empty() => {
-            let _ = sys::make_private(&path, 0o600);
+            let private = sys::make_private(&path, 0o600);
+            if cfg!(windows) {
+                private.map_err(|e| format!("cannot make {} private: {e}", path.display()))?;
+            }
             return Ok(t.trim().to_string());
         }
         _ => {}
@@ -221,7 +224,11 @@ fn write_daemon_json(home: &Path, port: u16) -> Result<(), String> {
 fn run() -> Result<(), String> {
     let home = muster_home();
     std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
-    let _ = sys::make_private(&home, 0o700);
+    let private = sys::make_private(&home, 0o700);
+    // On Windows the files in it, secrets among them, rely on this.
+    if cfg!(windows) {
+        private.map_err(|e| format!("cannot make {} private: {e}", home.display()))?;
+    }
     rotate_log();
     let _lock = lock_home(&home)?;
     let token = ensure_token(&home)?;

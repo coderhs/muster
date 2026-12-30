@@ -7,8 +7,8 @@ use std::path::Path;
 
 pub use imp::*;
 
-/// Options for writing a file only this user may read. On Windows the user's data folder
-/// already is private, and files in it inherit that.
+/// Options for writing a file only this user may read. On Windows a file
+/// inherits that from the data folder (`make_private`).
 pub fn private_file() -> OpenOptions {
     #[allow(unused_mut)]
     let mut o = OpenOptions::new();
@@ -97,8 +97,8 @@ mod imp {
     use windows_sys::Win32::Storage::FileSystem::{GetFileType, GetFinalPathNameByHandleW, FILE_TYPE_DISK};
     use windows_sys::Win32::System::Console::{SetStdHandle, STD_ERROR_HANDLE};
 
-    pub fn make_private(_path: &Path, _mode: u32) -> io::Result<()> {
-        Ok(())
+    pub fn make_private(path: &Path, _mode: u32) -> io::Result<()> {
+        muster_core::win::make_private(path)
     }
 
     pub fn try_lock(f: &File) -> bool {

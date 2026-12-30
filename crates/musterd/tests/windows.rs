@@ -350,8 +350,42 @@ async fn files_are_shown_with_slashes_and_only_from_here() {
         let f = c.call("card.file", json!({"id": id, "path": p})).await.unwrap();
         assert_eq!((f["path"].as_str(), f["content"].as_str()), (Some("src/a.rs"), Some("fn a() {}\n")), "{p}");
     }
-    for p in [r"\\server\share\x", "//server/share/x", r"\\?\C:\Windows\win.ini", r"..\secret.txt"] {
+    let e = c.call("card.file", json!({"id": id, "path": r"..\secret.txt"})).await.unwrap_err();
+    assert!(matches!(e.code, ErrorCode::Invalid | ErrorCode::NotFound), "{e:?}");
+    // Refused before Windows is asked, which would contact the other computer.
+    for p in [
+        r"\\server\share\x",
+        "//server/share/x",
+        r"\\?\C:\Windows\win.ini",
+        r"\??\UNC\server\share\x",
+        "file:////server/share/x",
+        r"~/\\server\share\x",
+        "~///server/share/x",
+        r"~\\\server\share\x",
+    ] {
         let e = c.call("card.file", json!({"id": id, "path": p})).await.unwrap_err();
-        assert!(matches!(e.code, ErrorCode::Invalid | ErrorCode::NotFound), "{p}: {e:?}");
+        assert!(e.msg.contains("other computers"), "{p}: {e:?}");
+    }
+}
+
+/// A data folder others may read, as `MUSTER_HOME` outside the user's profile can be.
+#[tokio::test(flavor = "current_thread")]
+async fn the_data_folder_is_closed_to_other_users() {
+    let mut env = Env::new();
+    std::fs::write(env.home.join("token"), "0123456789abcdef").unwrap();
+    for p in [env.home.clone(), env.home.join("token")] {
+        let grant = if p.is_dir() { "*S-1-1-0:(OI)(CI)F" } else { "*S-1-1-0:F" };
+        let out = std::process::Command::new("icacls").arg(&p).args(["/grant", grant]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(muster_core::win::access_list(&p).unwrap().contains(";;;WD)"));
+    }
+    let port = env.start_daemon();
+    Client::connect(port, &env.home).await;
+    for name in ["", "token", "daemon.json", "muster.db", "host"] {
+        let p = if name.is_empty() { env.home.clone() } else { env.home.join(name) };
+        let acl = muster_core::win::access_list(&p).unwrap();
+        // The user, SYSTEM and the administrators; nobody else.
+        assert_eq!(acl.matches("(A;").count(), 3, "{name}: {acl}");
+        assert!(acl.contains(";;;SY)") && acl.contains(";;;BA)"), "{name}: {acl}");
     }
 }

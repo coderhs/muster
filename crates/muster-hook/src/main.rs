@@ -32,7 +32,8 @@ use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// On Windows `MUSTER_HOOK_SOCK` names a file with the loopback address to connect to.
+/// On Windows `MUSTER_HOOK_SOCK` names a file with the loopback address to connect to, and
+/// the pid and creation time of the process that listens there.
 #[cfg(windows)]
 use std::net::TcpStream as Stream;
 #[cfg(unix)]
@@ -278,12 +279,58 @@ fn connect(sock: &str) -> Option<Stream> {
 
 #[cfg(windows)]
 fn connect(sock: &str) -> Option<Stream> {
-    let addr: std::net::SocketAddr = std::fs::read_to_string(sock).ok()?.trim().parse().ok()?;
+    let text = std::fs::read_to_string(sock).ok()?;
+    let mut words = text.split_whitespace();
+    let addr: std::net::SocketAddr = words.next()?.parse().ok()?;
+    let pid: u32 = words.next()?.parse().ok()?;
+    let created: u64 = words.next()?.parse().ok()?;
     if !addr.ip().is_loopback() {
         return None;
     }
     // A refused loopback connection is otherwise retried for two seconds.
-    Stream::connect_timeout(&addr, Duration::from_millis(300)).ok()
+    let stream = Stream::connect_timeout(&addr, Duration::from_millis(300)).ok()?;
+    // The daemon holds its port as long as it runs. If it runs now, after connecting, it is
+    // the one that answered; if it is gone, another program may have been given the port.
+    (process::created(pid)? == created).then_some(stream)
+}
+
+/// The three calls needed from Windows, declared here to keep this program free of
+/// dependencies.
+#[cfg(windows)]
+mod process {
+    use std::ffi::c_void;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn WaitForSingleObject(handle: *mut c_void, ms: u32) -> u32;
+        fn GetProcessTimes(
+            handle: *mut c_void,
+            created: *mut [u32; 2],
+            exited: *mut [u32; 2],
+            kernel: *mut [u32; 2],
+            user: *mut [u32; 2],
+        ) -> i32;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const SYNCHRONIZE: u32 = 0x10_0000;
+    const WAIT_TIMEOUT: u32 = 258;
+
+    /// When the process was created (100 ns units since 1601), if it is running.
+    pub fn created(pid: u32) -> Option<u64> {
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid);
+            if h.is_null() {
+                return None;
+            }
+            let h = OwnedHandle::from_raw_handle(h);
+            let (mut at, mut a, mut b, mut c) = ([0u32; 2], [0; 2], [0; 2], [0; 2]);
+            let ok = GetProcessTimes(h.as_raw_handle(), &mut at, &mut a, &mut b, &mut c) != 0;
+            let running = WaitForSingleObject(h.as_raw_handle(), 0) == WAIT_TIMEOUT;
+            (ok && running).then(|| ((at[1] as u64) << 32) | at[0] as u64)
+        }
+    }
 }
 
 fn connect_and_send(sock: &str, line: &[u8]) -> Option<Stream> {

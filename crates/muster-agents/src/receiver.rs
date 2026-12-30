@@ -18,8 +18,9 @@ use crate::adapter::{now_ms, secret_eq, AdapterRegistry, AgentAdapter};
 use crate::types::*;
 
 /// Hooks connect to a Unix socket. On Windows std has none: there it is a loopback port,
-/// and the file at the socket's path holds its address. A hook must know its card's
-/// secret either way.
+/// and the file at the socket's path holds its address and which process listens there
+/// (pid and creation time), so that a hook never talks to another program that got the
+/// port later. A hook must know its card's secret either way.
 #[cfg(unix)]
 mod net {
     use std::io;
@@ -51,9 +52,22 @@ mod net {
     use std::path::Path;
     use std::time::Duration;
 
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+
     fn address(path: &Path) -> Option<SocketAddr> {
-        let a: SocketAddr = std::fs::read_to_string(path).ok()?.trim().parse().ok()?;
+        let a: SocketAddr = std::fs::read_to_string(path).ok()?.split_whitespace().next()?.parse().ok()?;
         a.ip().is_loopback().then_some(a)
+    }
+
+    /// When this process was created, in 100 ns units since 1601.
+    fn created() -> io::Result<u64> {
+        let z = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut at, mut a, mut b, mut c) = (z, z, z, z);
+        if unsafe { GetProcessTimes(GetCurrentProcess(), &mut at, &mut a, &mut b, &mut c) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(((at.dwHighDateTime as u64) << 32) | at.dwLowDateTime as u64)
     }
 
     pub fn connect(path: &Path) -> io::Result<Stream> {
@@ -70,7 +84,7 @@ mod net {
         let l = Listener::bind((Ipv4Addr::LOCALHOST, 0))?;
         // Moved into place, so that a hook never reads half an address.
         let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, l.local_addr()?.to_string())?;
+        std::fs::write(&tmp, format!("{} {} {}", l.local_addr()?, std::process::id(), created()?))?;
         std::fs::rename(&tmp, path)?;
         Ok(l)
     }
