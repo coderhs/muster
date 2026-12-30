@@ -1,5 +1,5 @@
 //! Desktop notifications: the UserNotifications framework on macOS, `notify-send` on
-//! Linux.
+//! Linux, toasts on Windows.
 //!
 //! On macOS permission is requested the first time a notification is needed. A click on a
 //! notification calls the handler installed with `init` with the card id. The framework
@@ -221,10 +221,56 @@ mod linux {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+pub use windows::{init, post};
+
+#[cfg(windows)]
+mod windows {
+    use super::*;
+    use tauri_winrt_notification::Toast;
+
+    pub fn init(on_click: impl Fn(String) + Send + Sync + 'static) {
+        let _ = ON_CLICK.set(Box::new(on_click));
+        set(Status::Granted);
+    }
+
+    /// Windows shows toasts only for an app whose shortcut carries its id, which the
+    /// installer makes. A development build borrows PowerShell's.
+    fn app_id() -> &'static str {
+        let dev = std::env::current_exe().is_ok_and(|p| p.components().any(|c| c.as_os_str() == "target"));
+        if dev {
+            Toast::POWERSHELL_APP_ID
+        } else {
+            "dev.muster.desktop"
+        }
+    }
+
+    pub fn post(title: String, subtitle: String, body: String, card_id: String) {
+        let mut toast = Toast::new(app_id()).title(&title);
+        if !subtitle.is_empty() {
+            toast = toast.text1(&subtitle);
+        }
+        if !body.is_empty() {
+            toast = toast.text2(&body);
+        }
+        let shown = toast
+            .on_activated(move |_| {
+                if let Some(f) = ON_CLICK.get() {
+                    f(card_id.clone());
+                }
+                Ok(())
+            })
+            .show();
+        if let Err(e) = shown {
+            eprintln!("muster: notification not delivered: {e}");
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn init(_on_click: impl Fn(String) + Send + Sync + 'static) {
     set(Status::Unavailable);
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn post(_title: String, _subtitle: String, _body: String, _card_id: String) {}

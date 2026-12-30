@@ -24,13 +24,13 @@ describe("isOpenChord", () => {
 
 describe("pathsForPaste", () => {
   it("escapes spaces and shell characters, and joins with spaces", () => {
-    expect(pathsForPaste(["/Users/me/Desktop/Screenshot 2026-11-14 at 6.53.33 PM.png"])).toBe(
+    expect(pathsForPaste(["/Users/me/Desktop/Screenshot 2026-11-14 at 6.53.33 PM.png"], false)).toBe(
       "/Users/me/Desktop/Screenshot\\ 2026-11-14\\ at\\ 6.53.33\\ PM.png",
     );
-    expect(pathsForPaste(["/a/b.txt", "/c/it's (1).md"])).toBe("/a/b.txt /c/it\\'s\\ \\(1\\).md");
+    expect(pathsForPaste(["/a/b.txt", "/c/it's (1).md"], false)).toBe("/a/b.txt /c/it\\'s\\ \\(1\\).md");
   });
   it("keeps letters of any script", () => {
-    expect(pathsForPaste(["/tmp/മെനു.pdf"])).toBe("/tmp/മെനു.pdf");
+    expect(pathsForPaste(["/tmp/മെനു.pdf"], false)).toBe("/tmp/മെനു.pdf");
   });
 });
 
@@ -88,5 +88,11 @@ describe("file references across wrapped rows", () => {
     expect(refsAround(short, 0, 40, 0, find).map((o) => o.ref.path)).toEqual(["src/a.rs"]);
     const words = [row("  this sentence runs right up to the edge", 40), row("  src/b.rs:3", 40)];
     expect(refsAround(words, 1, 40, 0, find).map((o) => o.ref.path)).toEqual(["src/b.rs"]);
+  });
+});
+
+describe("pathsForPaste on Windows", () => {
+  it("quotes instead of escaping", () => {
+    expect(pathsForPaste(["C:\\a\\b.png", "C:\\My Files\\c (1).png"], true)).toBe('C:\\a\\b.png "C:\\My Files\\c (1).png"');
   });
 });

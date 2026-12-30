@@ -1,7 +1,8 @@
 name: Package
 
 # Builds the shareable downloads on clean runners: the Muster.app zip
-# (scripts/package.sh) and the Debian packages (scripts/package-deb.sh).
+# (scripts/package.sh), the Debian packages (scripts/package-deb.sh) and the Windows
+# installer (scripts/package-windows.ps1).
 # Run it from the Actions tab ("Run workflow"), choosing the branch or tag to build.
 # They are attached to the run as artifacts.
 
@@ -30,6 +31,18 @@ jobs:
         with:
           # Uploaded as is: the download is the zip itself, named after the build.
           path: target/package/*.zip
+          archive: false
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: mise exec -- pwsh -File scripts/package-windows.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          path: target/package/*.exe
           archive: false
           if-no-files-found: error
 

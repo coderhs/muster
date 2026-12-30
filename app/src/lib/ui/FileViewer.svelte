@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isMac, keyText } from "../os";
+  import { isMac, isWindows, keyText } from "../os";
   // A file named in a card's terminal or chat, shown over the card at its line: Quick
   // Look for code. Esc closes it; the buttons hand the file to the user's editor.
   import { onMount, tick } from "svelte";
@@ -142,7 +142,7 @@
         </button>
       {/if}
       {#if app.platform.revealFile}
-        <button class="btn" onclick={reveal} disabled={!file}>{isMac() ? "Reveal in Finder" : "Open folder"}</button>
+        <button class="btn" onclick={reveal} disabled={!file}>{isMac() ? "Reveal in Finder" : isWindows() ? "Show in Explorer" : "Open folder"}</button>
       {/if}
       <button class="btn" onclick={copyPath}>Copy path</button>
       <button class="icon-btn" onclick={close} aria-label="Close" title="Close (Esc)"><Icon name="close" size={14} /></button>

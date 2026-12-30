@@ -15,10 +15,9 @@ use std::time::{Duration, Instant};
 
 use muster_proto::ErrorCode;
 
-use crate::pty::Pty;
-use crate::tmux::SessionBackend;
+use crate::pty::{ClientHandle, Pty};
+use crate::session::SessionBackend;
 use crate::util::{err, internal, Result};
-use tokio::process::Child;
 
 /// Receives output bytes; returns `false` if the subscriber is gone.
 pub type Sink = Arc<dyn Fn(&[u8]) -> bool + Send + Sync>;
@@ -44,7 +43,7 @@ struct Attachment {
     pty: Arc<Pty>,
     /// The terminal client. It is killed through this handle (never by a stored pid,
     /// which could belong to another process once the client has been reaped).
-    child: Child,
+    child: ClientHandle,
     size: (u16, u16),
     subs: HashMap<u64, Sub>,
     restarts: u32,
@@ -66,7 +65,13 @@ fn wanted_size(subs: &HashMap<u64, Sub>) -> Option<(u16, u16)> {
 /// sequence also clears the screen and prints a message like `[exited]`;
 /// forwarding it would wipe the session's last screen in every viewer.
 /// Returns the bytes to forward and whether the client is exiting.
+///
+/// A Windows session host passes the program's own output on, where the sequence only
+/// means that a full-screen program ended; it closes the connection when it is done.
 fn strip_teardown(data: &[u8]) -> (&[u8], bool) {
+    if cfg!(windows) {
+        return (data, false);
+    }
     const RMCUP: &[u8] = b"\x1b[?1049l";
     const CLEAR: &[u8] = b"\x1b[H\x1b[2J";
     let Some(end) = find(data, RMCUP) else { return (data, false) };
@@ -162,8 +167,7 @@ impl<B: SessionBackend> Hub<B> {
         restarts: u32,
     ) -> std::io::Result<()> {
         let gen = self.gen.fetch_add(1, Ordering::Relaxed);
-        let cmd = self.backend.client_command(card_id);
-        let (pty, child) = Pty::spawn(cmd, size.0, size.1)?;
+        let (pty, child) = self.backend.open_client(card_id, size.0, size.1)?;
         let pty = Arc::new(pty);
         map.insert(
             card_id.to_string(),
@@ -341,7 +345,7 @@ impl<B: SessionBackend> Hub<B> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

@@ -16,6 +16,15 @@ It changes nothing. It holds no
 tokens and shows your home folder as `~`, but read it before sharing: the log can
 mention card ids and folder names.
 
+On Windows, in PowerShell:
+
+```powershell
+& "$env:LOCALAPPDATA\Muster\muster.exe" doctor | Set-Clipboard
+```
+
+To restart the daemon on Windows, where these pages say `pkill -x musterd`, run
+`& "$env:LOCALAPPDATA\Muster\musterd.exe" stop`. Sessions survive.
+
 ## Scrolling does not work in a card
 
 Run `muster doctor` (above) and look at its Findings. Common causes:

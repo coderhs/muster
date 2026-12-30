@@ -2,6 +2,12 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## Unreleased
+
+### New
+
+- **Muster runs on Windows.** Natively, without WSL or tmux: each session lives in a small background process of its own, so it survives closing the window, quitting the app and updating it. There is an installer, a notification-area icon, and notifications that open the card.
+
 ## v0.1.20 (2026-12-22)
 
 ### Changes

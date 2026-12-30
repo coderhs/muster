@@ -5,7 +5,7 @@
 - [mise](https://mise.jdx.dev) pins Rust and Node (`mise.toml`). Run tools through
   `mise exec --`, or let mise activate in your shell.
 - npm for the front end.
-- tmux from Homebrew.
+- tmux from Homebrew. (On Windows: the Visual Studio C++ Build Tools instead of tmux and Xcode.)
 - Xcode Command Line Tools are enough; full Xcode is not needed.
 
 ## Repository layout
@@ -14,7 +14,7 @@
 Cargo.toml            Rust workspace (crates/*)
 crates/
   muster-proto/       wire types
-  muster-core/        SQLite store, tmux backend, process stats
+  muster-core/        SQLite store, session backends (tmux; winhost on Windows), process stats
   muster-agents/      agent adapters and their test fixtures
   muster-hook/        hook forwarder binary
   musterd/            the daemon and its integration tests
@@ -65,6 +65,18 @@ cd app && mise exec -- npm test         # front-end unit tests
 The daemon integration tests start real daemons and tmux servers on sockets named
 `muster-test-*` in temporary directories. They never touch the stable or dev data.
 Agent tools are replaced by stand-in scripts; no real agent is run.
+
+On Windows most daemon integration tests are left out, because they use shell scripts and
+tmux; `crates/musterd/tests/windows.rs` covers sessions, hooks and restarts there.
+`scripts/dev.sh` and `scripts/dev-app.sh` are for macOS and Linux only. On Windows run the
+daemon and the app by hand with their own data:
+
+```powershell
+$env:MUSTER_HOME = "$HOME\.muster-dev"
+cargo build --workspace
+$env:MUSTER_BIN_DIR = "$PWD\target\debug"
+cd app; npx tauri dev --config src-tauri/tauri.dev.conf.json
+```
 
 ## Front end without a daemon
 

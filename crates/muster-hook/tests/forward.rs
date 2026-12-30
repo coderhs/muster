@@ -1,14 +1,77 @@
 //! Black-box tests of the `muster-hook` binary with a throwaway socket server.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_muster-hook");
 
+#[cfg(unix)]
+fn listen(sock: &std::path::Path) -> std::os::unix::net::UnixListener {
+    std::os::unix::net::UnixListener::bind(sock).unwrap()
+}
+
+/// On Windows the file holds a loopback address, then the pid and creation time of the
+/// process that listens there.
+#[cfg(windows)]
+fn listen(sock: &std::path::Path) -> std::net::TcpListener {
+    let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    std::fs::write(sock, format!("{} {} {}", l.local_addr().unwrap(), std::process::id(), created())).unwrap();
+    l
+}
+
+/// When this process was created.
+#[cfg(windows)]
+fn created() -> u64 {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn GetProcessTimes(h: *mut std::ffi::c_void, t: *mut u64, a: *mut u64, b: *mut u64, c: *mut u64) -> i32;
+    }
+    let (mut t, mut a, mut b, mut c) = (0, 0, 0, 0);
+    assert!(unsafe { GetProcessTimes(GetCurrentProcess(), &mut t, &mut a, &mut b, &mut c) } != 0);
+    t
+}
+
+/// The daemon is gone and another program was given its port.
+#[cfg(windows)]
+#[test]
+fn a_stranger_on_the_port_gets_nothing() {
+    let d = dir("stranger");
+    let sock = d.join("h.sock");
+    let l = listen(&sock);
+    let addr = l.local_addr().unwrap();
+    let mut gone = Command::new("cmd").args(["/d", "/c", "exit"]).spawn().unwrap();
+    gone.wait().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut got = vec![];
+        for _ in 0..3 {
+            let (mut s, _) = l.accept().unwrap();
+            let _ = s.write_all(b"{\"decision\":1}\n");
+            let _ = std::io::Read::read_to_end(&mut s, &mut got);
+        }
+        got
+    });
+    for whose in [
+        format!("{} {}", std::process::id(), created() + 1), // the pid was used again
+        format!("{} {}", gone.id(), created()),
+        String::new(),
+    ] {
+        std::fs::write(&sock, format!("{addr} {whose}")).unwrap();
+        let env = [("MUSTER_CARD_ID", "c"), ("MUSTER_HOOK_SECRET", "s3"), ("MUSTER_HOOK_SOCK", sock.to_str().unwrap())];
+        let (out, _, code) = run(&["hook", "PermissionRequest", "--wait", "5"], &env, "{\"a\":1}");
+        assert_eq!((out.as_str(), code), ("", 0), "{whose}");
+    }
+    // The last one never connected: let the server finish.
+    drop(std::net::TcpStream::connect(addr).unwrap());
+    assert_eq!(server.join().unwrap(), b"");
+}
+
 fn dir(tag: &str) -> PathBuf {
+    #[cfg(windows)]
+    let d = std::env::temp_dir().join(format!("mht-{}-{tag}", std::process::id()));
+    #[cfg(unix)]
     let d = PathBuf::from(format!("/tmp/mht-{}-{tag}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -55,7 +118,7 @@ fn forwards_one_line_and_prints_reply() {
     let d = dir("reply");
     let sock = d.join("h.sock");
     let _ = std::fs::remove_file(&sock);
-    let l = UnixListener::bind(&sock).unwrap();
+    let l = listen(&sock);
     let server = std::thread::spawn(move || {
         let (s, _) = l.accept().unwrap();
         let mut line = String::new();
@@ -90,7 +153,7 @@ fn reply_timeout_prints_nothing() {
     let d = dir("timeout");
     let sock = d.join("h.sock");
     let _ = std::fs::remove_file(&sock);
-    let l = UnixListener::bind(&sock).unwrap();
+    let l = listen(&sock);
     let server = std::thread::spawn(move || {
         let (s, _) = l.accept().unwrap();
         std::thread::sleep(Duration::from_secs(3));
@@ -111,7 +174,7 @@ fn statusline_forwards_and_chains() {
     let d = dir("sl");
     let sock = d.join("h.sock");
     let _ = std::fs::remove_file(&sock);
-    let l = UnixListener::bind(&sock).unwrap();
+    let l = listen(&sock);
     let server = std::thread::spawn(move || {
         let (s, _) = l.accept().unwrap();
         let mut line = String::new();
@@ -140,7 +203,7 @@ fn non_json_payload_becomes_null() {
     let d = dir("nonjson");
     let sock = d.join("h.sock");
     let _ = std::fs::remove_file(&sock);
-    let l = UnixListener::bind(&sock).unwrap();
+    let l = listen(&sock);
     let server = std::thread::spawn(move || {
         let (s, _) = l.accept().unwrap();
         let mut line = String::new();

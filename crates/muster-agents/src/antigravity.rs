@@ -26,8 +26,8 @@ pub struct Antigravity {
 
 impl Default for Antigravity {
     fn default() -> Self {
-        let home = std::env::var_os("HOME")
-            .map(|h| PathBuf::from(h).join(".gemini").join("antigravity-cli"))
+        let home = home_dir()
+            .map(|h| h.join(".gemini").join("antigravity-cli"))
             .unwrap_or_else(|| PathBuf::from(".gemini/antigravity-cli"));
         Antigravity { program: "agy".into(), home }
     }
@@ -182,6 +182,9 @@ fn workspace_uris_match(uris_json: &str, cwd: &Path) -> bool {
     };
     items.iter().filter_map(Value::as_str).any(|uri| {
         let path_str = uri.strip_prefix("file://").unwrap_or(uri);
+        // `file:///d%3A/x` or `file:///D:/x`.
+        #[cfg(windows)]
+        let path_str = &path_str.trim_start_matches("/").replace("%3A", ":").replace("%3a", ":").replace("%20", " ");
         paths_match(Path::new(path_str), cwd)
     })
 }

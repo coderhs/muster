@@ -93,7 +93,8 @@ impl Env {
     }
 
     pub fn path_var(&self) -> String {
-        format!("{}:{}", self.root.join("bin").display(), std::env::var("PATH").unwrap_or_default())
+        let sep = if cfg!(windows) { ';' } else { ':' };
+        format!("{}{sep}{}", self.root.join("bin").display(), std::env::var("PATH").unwrap_or_default())
     }
 
     /// Panics unless `name` resolves to the fake in this test's bin directory, exactly
@@ -110,6 +111,7 @@ impl Env {
 
     pub fn start_daemon(&mut self) -> u16 {
         let _ = std::fs::remove_file(self.home.join("daemon.json"));
+        #[cfg(unix)]
         for agent in
             ["claude", "codex", "cursor-agent", "opencode", "gemini", "antigravity", "copilot", "grok", "qwen", "pi"]
         {
@@ -117,10 +119,16 @@ impl Env {
                 self.assert_fake(agent);
             }
         }
-        let child = muster_command(env!("CARGO_BIN_EXE_musterd"))
+        let mut cmd = muster_command(env!("CARGO_BIN_EXE_musterd"));
+        #[cfg(unix)]
+        cmd.env("SHELL", self.test_shell());
+        // The one every Windows has. The agents' own folders are looked for in the home
+        // folder, so that is not the user's.
+        #[cfg(windows)]
+        cmd.env("MUSTER_SHELL", "powershell.exe").env("USERPROFILE", self.root.join("user")).env_remove("APPDATA");
+        let child = cmd
             .env("MUSTER_HOME", &self.home)
             .env("MUSTER_TMUX_SOCKET", &self.socket)
-            .env("SHELL", self.test_shell())
             .env("PATH", self.path_var())
             .envs(self.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .env_remove("TMUX")
@@ -175,7 +183,7 @@ pub fn cli_bin() -> PathBuf {
             .unwrap();
         assert!(status.success(), "building muster-cli failed");
     });
-    dir.join("muster")
+    dir.join(format!("muster{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// The `muster-hook` binary from this workspace, built on first use.
@@ -191,7 +199,7 @@ pub fn hook_bin() -> PathBuf {
             .unwrap();
         assert!(status.success(), "building muster-hook failed");
     });
-    let p = dir.join("muster-hook");
+    let p = dir.join(format!("muster-hook{}", std::env::consts::EXE_SUFFIX));
     assert!(p.is_file(), "{} missing", p.display());
     p
 }
@@ -217,6 +225,37 @@ pub fn kill_tmux(socket: &str) {
     }
 }
 
+#[cfg(windows)]
+impl Drop for Env {
+    fn drop(&mut self) {
+        self.crash_daemon();
+        // The session hosts of this test, and what runs in them.
+        for pid in self.hosts() {
+            let _ = Command::new("taskkill").args(["/f", "/t", "/pid", &pid.to_string()]).output();
+        }
+        for _ in 0..50 {
+            if std::fs::remove_dir_all(&self.root).is_ok() || !self.root.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Env {
+    /// The pids of the session hosts in this test's folder.
+    pub fn hosts(&self) -> Vec<u32> {
+        let files = std::fs::read_dir(self.home.join("host")).into_iter().flatten().flatten();
+        files
+            .filter(|f| f.path().extension().is_some_and(|e| e == "json"))
+            .filter_map(|f| serde_json::from_str::<Value>(&std::fs::read_to_string(f.path()).ok()?).ok())
+            .filter_map(|v| v["pid"].as_u64().map(|p| p as u32))
+            .collect()
+    }
+}
+
+#[cfg(unix)]
 impl Drop for Env {
     fn drop(&mut self) {
         self.crash_daemon();

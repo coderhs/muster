@@ -31,7 +31,7 @@ impl Default for Pi {
         let sessions_dir = std::env::var_os("PI_CODING_AGENT_SESSION_DIR")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("PI_CODING_AGENT_DIR").map(|d| PathBuf::from(d).join("sessions")))
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".pi").join("agent").join("sessions")))
+            .or_else(|| home_dir().map(|h| h.join(".pi").join("agent").join("sessions")))
             .unwrap_or_else(|| PathBuf::from(".pi/agent/sessions"));
         Pi { program: "pi".into(), sessions_dir }
     }
@@ -40,6 +40,10 @@ impl Default for Pi {
 /// Pi names per-cwd session folders `--<cwd with leading / stripped and / replaced by ->--`.
 pub fn cwd_slug(cwd: &Path) -> String {
     let s = cwd.to_string_lossy();
+    if cfg!(windows) {
+        // Here the drive's colon becomes a `-` as well.
+        return format!("--{}--", s.trim_matches(['/', '\\']).replace(['/', '\\', ':'], "-"));
+    }
     let trimmed = s.trim_matches('/');
     format!("--{}--", trimmed.replace('/', "-"))
 }

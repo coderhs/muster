@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { appMod, computer, isMac, keyText } from "../os";
+  import { appMod, computer, isMac, isWindows, keyText } from "../os";
   import { isTauri } from "../connection";
   import { isSleeping } from "./idle";
   import Select from "./Select.svelte";
@@ -484,7 +484,7 @@
                   <button class="btn small" onclick={copyFailure}>Copy output</button>
                 {/if}
               {:else if card.restorable}
-                <p>This session was interrupted (the {computer()} restarted or tmux stopped). Restoring replays its scrollback and resumes the agent's conversation.</p>
+                <p>This session was interrupted (the {computer()} restarted or {isWindows() ? "its session was ended from outside" : "tmux stopped"}). Restoring replays its scrollback and resumes the agent's conversation.</p>
               {:else if card.status === "draft"}
                 <p>This card is a draft. Starting it launches <b>{agent.label}</b>{card.prompt ? " with its prompt" : ""}.</p>
               {:else if isSleeping(card)}

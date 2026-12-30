@@ -4,6 +4,8 @@ mod island;
 mod notify;
 mod tray;
 mod watcher;
+#[cfg(windows)]
+mod win;
 
 use serde::Serialize;
 use std::sync::Mutex;
@@ -29,7 +31,11 @@ fn open_url(url: String) -> Result<(), String> {
     if !is_web_url(&url) {
         return Err("only http and https links can be opened".into());
     }
+    #[cfg(windows)]
+    return win::shell_open(&url);
+    #[cfg(unix)]
     let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    #[cfg(unix)]
     std::process::Command::new(opener).arg(&url).spawn().map(|_| ()).map_err(|e| format!("{opener}: {e}"))
 }
 
@@ -311,6 +317,11 @@ pub fn run() {
     // Elsewhere a menu would be a bar inside the window, and these items do nothing there.
     #[cfg(target_os = "macos")]
     let builder = builder.menu(app_menu);
+    // Closing the window leaves the app in the tray; starting it again brings it back.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        show_main(app);
+    }));
     let app = builder
         .on_menu_event(|app, ev| {
             if ev.id().as_ref() == "quit" {
@@ -372,13 +383,13 @@ pub fn run() {
     app.run(|_app, event| match event {
         #[cfg(debug_assertions)]
         tauri::RunEvent::ExitRequested { code: Some(c), .. } => eprintln!("muster: exit requested ({c})"),
-        // Closing the last window keeps the app (and the menu-bar item) running; the
+        // Closing the last window keeps the app (and the menu-bar or tray item) running; the
         // window's webview is destroyed, so only the shell and its tray remain.
         // An explicit quit (menu, tray, Cmd+Q) carries an exit code and goes through.
         // On Linux closing the window quits: a desktop may show no tray icon (stock GNOME
         // does not), which would leave the app running with no way back to it. The daemon
         // and its sessions carry on either way.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         tauri::RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { has_visible_windows: false, .. } => {

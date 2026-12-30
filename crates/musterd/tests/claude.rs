@@ -5,6 +5,8 @@
 //! the generated settings file and, on command lines typed into its terminal, feeds
 //! captured hook payloads (from `crates/muster-agents/tests/fixtures`) through
 //! `muster-hook`, exactly as Claude Code would. The real `claude` CLI is never run.
+// These drive sh scripts and tmux; `windows.rs` has the Windows counterparts.
+#![cfg(unix)]
 
 mod common;
 

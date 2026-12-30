@@ -29,9 +29,15 @@
 
 use std::env;
 use std::io::{self, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+/// On Windows `MUSTER_HOOK_SOCK` names a file with the loopback address to connect to, and
+/// the pid and creation time of the process that listens there.
+#[cfg(windows)]
+use std::net::TcpStream as Stream;
+#[cfg(unix)]
+use std::os::unix::net::UnixStream as Stream;
 
 /// Largest payload forwarded verbatim. Bigger payloads (huge tool outputs) are replaced by
 /// `null` so a hook event is never dropped or stalled on size.
@@ -45,11 +51,59 @@ fn main() {
     let mode = args.first().map(String::as_str).unwrap_or("hook");
     match mode {
         "statusline" => statusline(),
+        "print" => print_file(args.get(1)),
         "--version" | "-V" => println!("muster-hook {}", env!("CARGO_PKG_VERSION")),
         _ => hook(&args),
     }
     // Always exit 0: a non-zero exit would surface as a hook error in the agent's UI.
     std::process::exit(0);
+}
+
+/// Prints a file, for agents whose hooks give context, on systems without `cat`.
+fn print_file(path: Option<&String>) {
+    let _ = read_stdin();
+    if let Some(text) = path.and_then(|p| std::fs::read(p).ok()) {
+        let _ = io::stdout().lock().write_all(&text);
+    }
+}
+
+/// The user's status line command, as the agent would run it.
+#[cfg(unix)]
+fn shell(line: &str) -> Command {
+    let mut c = Command::new("/bin/sh");
+    c.arg("-c").arg(line);
+    c
+}
+
+/// Git Bash when it is installed, else PowerShell. `bash` is not looked up on PATH:
+/// System32 has one that starts WSL.
+#[cfg(windows)]
+fn shell(line: &str) -> Command {
+    use std::path::PathBuf;
+    let path = env::var_os("PATH").unwrap_or_default();
+    let beside_git = env::split_paths(&path)
+        .find(|d| d.join("git.exe").is_file())
+        .and_then(|d| Some(d.parent()?.join("bin").join("bash.exe")));
+    let bash = [
+        env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from),
+        beside_git,
+        env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("Git").join("bin").join("bash.exe")),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|p| p.is_file());
+    match bash {
+        Some(b) => {
+            let mut c = Command::new(b);
+            c.arg("-c").arg(line);
+            c
+        }
+        None => {
+            let mut c = Command::new("powershell");
+            c.args(["-NoProfile", "-Command", line]);
+            c
+        }
+    }
 }
 
 struct Target {
@@ -136,9 +190,7 @@ fn statusline() {
     if chain.trim().is_empty() {
         return;
     }
-    let child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(&chain)
+    let child = shell(&chain)
         .env_remove("MUSTER_STATUSLINE_CHAIN")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -212,12 +264,77 @@ fn push_json_str(out: &mut Vec<u8>, s: &str) {
     out.push(b'"');
 }
 
+/// The agent's pid, or 0 on Windows, where a process is not told its parent.
 fn parent_pid() -> u32 {
-    std::os::unix::process::parent_id()
+    #[cfg(unix)]
+    return std::os::unix::process::parent_id();
+    #[cfg(windows)]
+    0
 }
 
-fn connect_and_send(sock: &str, line: &[u8]) -> Option<UnixStream> {
-    let mut stream = UnixStream::connect(sock).ok()?;
+#[cfg(unix)]
+fn connect(sock: &str) -> Option<Stream> {
+    Stream::connect(sock).ok()
+}
+
+#[cfg(windows)]
+fn connect(sock: &str) -> Option<Stream> {
+    let text = std::fs::read_to_string(sock).ok()?;
+    let mut words = text.split_whitespace();
+    let addr: std::net::SocketAddr = words.next()?.parse().ok()?;
+    let pid: u32 = words.next()?.parse().ok()?;
+    let created: u64 = words.next()?.parse().ok()?;
+    if !addr.ip().is_loopback() {
+        return None;
+    }
+    // A refused loopback connection is otherwise retried for two seconds.
+    let stream = Stream::connect_timeout(&addr, Duration::from_millis(300)).ok()?;
+    // The daemon holds its port as long as it runs. If it runs now, after connecting, it is
+    // the one that answered; if it is gone, another program may have been given the port.
+    (process::created(pid)? == created).then_some(stream)
+}
+
+/// The three calls needed from Windows, declared here to keep this program free of
+/// dependencies.
+#[cfg(windows)]
+mod process {
+    use std::ffi::c_void;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn WaitForSingleObject(handle: *mut c_void, ms: u32) -> u32;
+        fn GetProcessTimes(
+            handle: *mut c_void,
+            created: *mut [u32; 2],
+            exited: *mut [u32; 2],
+            kernel: *mut [u32; 2],
+            user: *mut [u32; 2],
+        ) -> i32;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const SYNCHRONIZE: u32 = 0x10_0000;
+    const WAIT_TIMEOUT: u32 = 258;
+
+    /// When the process was created (100 ns units since 1601), if it is running.
+    pub fn created(pid: u32) -> Option<u64> {
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid);
+            if h.is_null() {
+                return None;
+            }
+            let h = OwnedHandle::from_raw_handle(h);
+            let (mut at, mut a, mut b, mut c) = ([0u32; 2], [0; 2], [0; 2], [0; 2]);
+            let ok = GetProcessTimes(h.as_raw_handle(), &mut at, &mut a, &mut b, &mut c) != 0;
+            let running = WaitForSingleObject(h.as_raw_handle(), 0) == WAIT_TIMEOUT;
+            (ok && running).then(|| ((at[1] as u64) << 32) | at[0] as u64)
+        }
+    }
+}
+
+fn connect_and_send(sock: &str, line: &[u8]) -> Option<Stream> {
+    let mut stream = connect(sock)?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT)).ok()?;
     stream.write_all(line).ok()?;
     stream.flush().ok()?;
@@ -226,7 +343,7 @@ fn connect_and_send(sock: &str, line: &[u8]) -> Option<UnixStream> {
 
 /// Read until the first newline or `limit` elapses. Returns `None` on timeout or EOF without
 /// a complete line.
-fn read_line(stream: &mut UnixStream, limit: Duration) -> Option<String> {
+fn read_line(stream: &mut Stream, limit: Duration) -> Option<String> {
     let deadline = Instant::now() + limit;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];

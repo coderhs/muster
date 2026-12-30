@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use muster_proto::*;
 
-use crate::client::{muster_home, Client};
+use crate::client::{home_dir, muster_home, Client};
 
 const LOG_LINES: usize = 40;
 
@@ -33,6 +33,8 @@ const AGENT_COMMANDS: &[(&str, &str)] = &[
 #[derive(Default, Debug)]
 pub struct Facts {
     pub daemon_running: bool,
+    /// Sessions run in Muster's own hosts, not in tmux (Windows).
+    pub own_hosts: bool,
     /// The daemon answered `daemon.status`.
     pub daemon_answered: bool,
     /// Asked from inside a card, where the card token cannot read the daemon status.
@@ -68,17 +70,20 @@ pub struct Pane {
 
 pub async fn run() -> i32 {
     let home = muster_home();
-    let mut facts = Facts::default();
+    let mut facts = Facts { own_hosts: cfg!(windows), ..Default::default() };
     let mut out = String::new();
     let _ = writeln!(out, "Muster doctor report, {}", now_utc());
     let _ = writeln!(out, "Check it before sharing: it holds no tokens, and your home folder is shown as ~.");
 
     section(&mut out, "System");
-    let arch = cmd("uname", &["-m"]).unwrap_or_else(|| "?".into());
+    let arch = cmd("uname", &["-m"]).filter(|_| !cfg!(windows)).unwrap_or_else(|| std::env::consts::ARCH.into());
     match cmd("sw_vers", &["-productVersion"]) {
         Some(os) => {
             let build = cmd("sw_vers", &["-buildVersion"]).unwrap_or_else(|| "?".into());
             let _ = writeln!(out, "macOS {os} ({build}) {arch}");
+        }
+        None if cfg!(windows) => {
+            let _ = writeln!(out, "{} {arch}", cmd("cmd", &["/d", "/c", "ver"]).unwrap_or_else(|| "Windows".into()));
         }
         None => {
             let name = std::fs::read_to_string("/etc/os-release")
@@ -127,7 +132,7 @@ pub async fn run() -> i32 {
         Ok(text) => {
             let info: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
             let pid = info["pid"].as_u64().unwrap_or(0);
-            let alive = pid > 0 && unsafe { libc::kill(pid as i32, 0) == 0 };
+            let alive = pid > 0 && pid_alive(pid as u32);
             let ver = info["version"].as_str().unwrap_or("unknown");
             let _ = writeln!(
                 out,
@@ -138,8 +143,7 @@ pub async fn run() -> i32 {
             facts.daemon_running = alive;
         }
     }
-    let _ =
-        writeln!(out, "musterd processes: {}", cmd("pgrep", &["-x", "musterd"]).unwrap_or_default().replace('\n', " "));
+    let _ = writeln!(out, "musterd processes: {}", daemon_pids());
     match tokio::time::timeout(Duration::from_secs(5), daemon_status()).await {
         Ok(Ok(s)) => {
             let _ = writeln!(
@@ -150,12 +154,8 @@ pub async fn run() -> i32 {
                 s.commit_date.as_deref().unwrap_or(""),
                 s.pid
             );
-            let _ = writeln!(
-                out,
-                "tmux socket: {}, hooks: {}",
-                s.tmux_socket,
-                if s.hooks_available { "yes" } else { "no" }
-            );
+            let _ =
+                writeln!(out, "sessions: {}, hooks: {}", s.tmux_socket, if s.hooks_available { "yes" } else { "no" });
             for n in &s.notices {
                 let _ = writeln!(out, "notice ({}, {}): {}", n.level, n.id, n.message);
                 facts.notices.push((n.level.clone(), n.message.clone()));
@@ -176,6 +176,14 @@ pub async fn run() -> i32 {
         }
     }
 
+    if facts.own_hosts {
+        section(&mut out, "Sessions");
+        sessions(&mut out, &home);
+        agents(&mut out);
+        finish(&mut out, &facts, &home);
+        return 0;
+    }
+
     section(&mut out, "tmux");
     let mut seen = vec![];
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -194,7 +202,7 @@ pub async fn run() -> i32 {
     }
     let config = home.join("tmux.conf");
     facts.socket = socket.clone();
-    facts.config_path = shell_path(&config.display().to_string(), &std::env::var("HOME").unwrap_or_default());
+    facts.config_path = shell_path(&config.display().to_string(), &home_text());
     let tmux = server_binary(&socket).or_else(|| config_tmux(&config)).or_else(|| seen.first().cloned());
     facts.tmux_path = tmux.as_ref().map(|p| p.display().to_string());
     let Some(tmux) = tmux else {
@@ -302,9 +310,15 @@ pub async fn run() -> i32 {
         }
     }
 
-    section(&mut out, "Agents");
-    let _ =
-        writeln!(out, "(looked up on this shell's PATH; Muster uses your login shell's, which is usually the same)");
+    agents(&mut out);
+    finish(&mut out, &facts, &home);
+    0
+}
+
+fn agents(out: &mut String) {
+    section(out, "Agents");
+    let whose = if cfg!(windows) { "the one it was started with" } else { "your login shell's" };
+    let _ = writeln!(out, "(looked up on this shell's PATH; Muster uses {whose}, which is usually the same)");
     for (label, command) in AGENT_COMMANDS {
         match which(command) {
             None => {
@@ -316,9 +330,56 @@ pub async fn run() -> i32 {
             }
         }
     }
+}
 
-    finish(&mut out, &facts, &home);
-    0
+fn home_text() -> String {
+    home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+#[cfg(unix)]
+fn pid_alive(pid: u32) -> bool {
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+#[cfg(windows)]
+fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    unsafe {
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let running = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+        CloseHandle(h);
+        running
+    }
+}
+
+fn daemon_pids() -> String {
+    if cfg!(windows) {
+        let csv = cmd("tasklist", &["/nh", "/fo", "csv", "/fi", "imagename eq musterd.exe"]).unwrap_or_default();
+        return csv.lines().filter_map(|l| l.split("\",\"").nth(1)).collect::<Vec<_>>().join(" ");
+    }
+    cmd("pgrep", &["-x", "musterd"]).unwrap_or_default().replace('\n', " ")
+}
+
+/// The session hosts, from the files they keep (whose tokens are left out).
+fn sessions(out: &mut String, home: &Path) {
+    let mut n = 0;
+    for e in std::fs::read_dir(home.join("host")).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(name) = name.strip_suffix(".json") else { continue };
+        let text = std::fs::read_to_string(e.path()).unwrap_or_default();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        let pid = v["pid"].as_u64().unwrap_or(0) as u32;
+        let state = if pid > 0 && pid_alive(pid) { "running" } else { "not running" };
+        let _ = writeln!(out, "{name}: host pid {pid} ({state}), port {}, program pid {}", v["port"], v["child"]);
+        n += 1;
+    }
+    if n == 0 {
+        let _ = writeln!(out, "none");
+    }
 }
 
 fn finish(out: &mut String, facts: &Facts, home: &Path) {
@@ -346,12 +407,16 @@ fn finish(out: &mut String, facts: &Facts, home: &Path) {
         let _ = writeln!(out, "{l}");
     }
 
-    let home_dir = std::env::var("HOME").unwrap_or_default();
+    let home_dir = home_text();
     print!("{}", redact_home(out, &home_dir));
 }
 
 /// How to restart the daemon; sessions keep running in tmux.
+#[cfg(unix)]
 const RESTART: &str = "Quit Muster, run `pkill -x musterd` in Terminal, then open Muster again. \
+                       Running sessions survive.";
+#[cfg(windows)]
+const RESTART: &str = "Quit Muster, run `taskkill /f /im musterd.exe` in a terminal, then open Muster again. \
                        Running sessions survive.";
 
 /// Known problems, each with what to do about it.
@@ -376,6 +441,9 @@ pub fn findings(f: &Facts) -> Vec<String> {
     }
     for (level, message) in f.notices.iter().filter(|(l, _)| l != "info") {
         v.push(format!("The daemon reports ({level}): {message}"));
+    }
+    if f.own_hosts {
+        return v;
     }
     if f.tmux_version.is_none() {
         v.push(format!("tmux was not found. Run `brew install tmux`, then: {RESTART}"));
@@ -494,7 +562,12 @@ pub fn shell_path(path: &str, home: &str) -> String {
 /// The first `name` on PATH that is a file.
 fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
+    let names: Vec<String> = if cfg!(windows) {
+        ["exe", "cmd", "bat"].iter().map(|e| format!("{name}.{e}")).collect()
+    } else {
+        vec![name.to_string()]
+    };
+    std::env::split_paths(&path).find_map(|d| names.iter().map(|n| d.join(n)).find(|p| p.is_file()))
 }
 
 pub fn redact_home(text: &str, home: &str) -> String {
@@ -668,7 +741,7 @@ mod tests {
     fn an_old_daemon_after_an_update_is_reported_with_the_restart() {
         let f = Facts { running_commit: Some("1111111".into()), ..healthy() };
         let found = findings(&f);
-        assert!(found.iter().any(|s| s.contains("not the one in the installed app") && s.contains("pkill -x musterd")));
+        assert!(found.iter().any(|s| s.contains("not the one in the installed app") && s.contains(RESTART)));
         let dev = Facts { running_commit: Some("abc1234ef+".into()), ..healthy() };
         assert!(findings(&dev).is_empty(), "same commit, different length");
     }

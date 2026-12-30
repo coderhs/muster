@@ -1,5 +1,7 @@
 // Links in the terminal open only on Cmd+click (Ctrl+click off macOS), and only web links.
 
+import { isWindows } from "../os";
+
 /** The link as a normalized http(s) URL, or null when it must not be opened. */
 export function webUrl(raw: string): string | null {
   try {
@@ -16,9 +18,11 @@ export function isOpenChord(ev: Pick<MouseEvent, "metaKey" | "ctrlKey">, mac: bo
 
 /**
  * File paths as one line for a shell or an agent prompt: separated by spaces, with a
- * backslash before every character that would otherwise split or change a path.
+ * backslash before every character that would otherwise split or change a path. On
+ * Windows a backslash is part of the path, and one with other characters is quoted.
  */
-export function pathsForPaste(paths: string[]): string {
+export function pathsForPaste(paths: string[], windows = isWindows()): string {
+  if (windows) return paths.map((p) => (/^[\w\-./:\\~+\u0080-\uffff]+$/.test(p) ? p : `"${p}"`)).join(" ");
   // Only printable ASCII can be special to a shell; letters of other scripts pass.
   return paths.map((p) => p.replace(/[ -~]/g, (c) => (/[A-Za-z0-9_\-./:@%+,=]/.test(c) ? c : `\\${c}`))).join(" ");
 }
@@ -37,8 +41,8 @@ export interface Row {
   wrapped: boolean;
 }
 
-const PATH_END = /[\w/.\-~@+]$/;
-const CONTINUES = /^( {0,8})[\w/.\-~@+]/;
+const PATH_END = /[\w/\\.\-~@+]$/;
+const CONTINUES = /^( {0,8})[\w/\\.\-~@+]/;
 
 /**
  * Whether `next` carries on a path that `prev` breaks off: agents (Claude Code among
@@ -51,7 +55,7 @@ export function continuesPath(prev: Row, next: Row, cols: number): number | null
   const t = prev.text.trimEnd();
   if (!t || !PATH_END.test(t) || prev.cells[t.length - 1] < cols - 4) return null;
   const tail = t.slice(t.lastIndexOf(" ") + 1);
-  if (!tail.includes("/")) return null;
+  if (!/\/|^[A-Za-z]:\\/.test(tail)) return null;
   const m = CONTINUES.exec(next.text);
   return m ? m[1].length : null;
 }

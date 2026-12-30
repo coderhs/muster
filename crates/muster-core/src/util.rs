@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use muster_proto::{ErrorBody, ErrorCode};
@@ -27,8 +27,91 @@ pub fn now_ms() -> i64 {
 
 pub fn random_bytes(n: usize) -> Vec<u8> {
     let mut buf = vec![0u8; n];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf)).expect("read /dev/urandom");
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf)).expect("read /dev/urandom");
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
+        let r = unsafe {
+            BCryptGenRandom(std::ptr::null_mut(), buf.as_mut_ptr(), n as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
+        };
+        assert!(r >= 0, "BCryptGenRandom failed");
+    }
     buf
+}
+
+/// The user's home folder: `$HOME`, or `%USERPROFILE%` on Windows (where agents keep
+/// their files, whatever a Unix-like shell set `HOME` to).
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+/// `std::fs::canonicalize`, on Windows without the `\\\\?\\` it puts before the path: many
+/// programs do not take a folder written that way.
+pub fn canonical(p: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    let c = std::fs::canonicalize(p)?;
+    if cfg!(windows) {
+        if let Some(s) = c.to_str() {
+            if let Some(share) = s.strip_prefix(r"\\?\UNC\") {
+                return Ok(PathBuf::from(format!(r"\\{share}")));
+            }
+            if let Some(plain) = s.strip_prefix(r"\\?\").filter(|p| p.as_bytes().get(1) == Some(&b':')) {
+                return Ok(PathBuf::from(plain));
+            }
+        }
+    }
+    Ok(c)
+}
+
+/// A path inside a project as it is shown and stored: with `/`, as git writes it.
+pub fn slashed(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if cfg!(windows) {
+        s.replace('\\', "/")
+    } else {
+        s.into_owned()
+    }
+}
+
+/// A command for a program named by the user's setup. On Windows an agent CLI from npm is
+/// a batch file, which is only found by its full name and would mangle its arguments.
+pub fn tool(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+    #[cfg(windows)]
+    if let Some((first, rest)) =
+        program.as_ref().to_str().and_then(crate::winhost::launch::program).as_ref().and_then(|v| v.split_first())
+    {
+        let mut c = tokio::process::Command::new(first);
+        c.args(rest);
+        return c;
+    }
+    tokio::process::Command::new(program)
+}
+
+/// The local time of `t` (unix seconds).
+pub fn local_tm(t: i64) -> Option<libc::tm> {
+    let t = t as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    #[cfg(unix)]
+    let ok = !unsafe { libc::localtime_r(&t, &mut tm) }.is_null();
+    #[cfg(windows)]
+    let ok = unsafe { libc::localtime_s(&mut tm, &t) } == 0;
+    ok.then_some(tm)
+}
+
+/// The unix time (seconds) of a local time; out-of-range fields are carried over.
+pub fn from_local_tm(tm: &mut libc::tm) -> i64 {
+    #[cfg(unix)]
+    return unsafe { libc::mktime(tm) } as i64;
+    #[cfg(windows)]
+    {
+        extern "C" {
+            fn _mktime64(tm: *mut libc::tm) -> i64;
+        }
+        unsafe { _mktime64(tm) }
+    }
 }
 
 /// A short random id using lowercase letters and digits, safe in tmux

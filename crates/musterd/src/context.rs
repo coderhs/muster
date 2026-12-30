@@ -502,7 +502,7 @@ pub fn spawn_prompt(parent_id: &str, parent_title: &str, task: &str) -> String {
          and nobody else will run it for you. \
          Keep the message short (8000 characters at most); put details in your notes by running \
          `$MUSTER_CLI notes set \"...\"` and say so in the message. \
-         `$MUSTER_CLI context read {parent_id} --summary` shows the parent's context if you need it."
+         `$MUSTER_CLI context read {parent_id} --summary` shows the parent's context if you need it.{SHELL_NOTE}"
     )
 }
 
@@ -576,10 +576,18 @@ pub struct Guidance {
     pub plugin_dir: std::path::PathBuf,
 }
 
+/// Agents on Windows run commands in Git Bash or in PowerShell, which reads variables
+/// differently.
+const SHELL_NOTE: &str = if cfg!(windows) {
+    " In PowerShell write `& $env:MUSTER_CLI` for `$MUSTER_CLI` and `$env:MUSTER_CARD_ID` for `$MUSTER_CARD_ID`."
+} else {
+    ""
+};
+
 pub fn write_guidance(home: &Path, cli: &Path) -> std::io::Result<Guidance> {
     let dir = home.join("agents");
     std::fs::create_dir_all(&dir)?;
-    let cli = cli.display();
+    let cli = muster_agents::plain_path(&cli.to_string_lossy());
     let instructions = dir.join("muster-instructions.md");
     std::fs::write(
         &instructions,
@@ -590,7 +598,7 @@ pub fn write_guidance(home: &Path, cli: &Path) -> std::io::Result<Guidance> {
              messages other cards and starts linked cards for subtasks; run `$MUSTER_CLI help` or use the muster skill for details. It acts only for your \
              card (with its own token, $MUSTER_CARD_TOKEN) and can read only cards linked to yours. \
              Prompts that start with \
-             `[Muster message from card ...]` come from another agent's card.\n"
+             `[Muster message from card ...]` come from another agent's card.{SHELL_NOTE}\n"
         ),
     )?;
     let plugin_dir = dir.join("plugin");
@@ -636,7 +644,7 @@ pub fn write_guidance(home: &Path, cli: &Path) -> std::io::Result<Guidance> {
              The CLI uses your card's own token (`$MUSTER_CARD_TOKEN`): it can act only for your card, \
              read, comment on and message only cards linked to yours, and cannot create links, answer approvals \
              or type into other cards. Messages to you arrive as prompts starting with \
-             `[Muster message from card <id> ...]`; reply with `$MUSTER_CLI send <id> \"...\"`.\n"
+             `[Muster message from card <id> ...]`; reply with `$MUSTER_CLI send <id> \"...\"`.{SHELL_NOTE}\n"
         ),
     )?;
     Ok(Guidance { instructions, plugin_dir })

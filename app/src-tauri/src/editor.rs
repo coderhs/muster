@@ -104,8 +104,69 @@ fn find_app(e: &Editor) -> Option<PathBuf> {
     app_dirs().into_iter().flat_map(|d| e.apps.iter().map(move |a| d.join(a))).find(|p| p.is_dir())
 }
 
+/// Where an editor's program is on Windows, below a folder programs are installed in. A
+/// `*` at the end of a folder stands for a version. Its command-line launchers are batch
+/// files; the program itself takes the same arguments.
+#[cfg(windows)]
+fn exes(id: &str) -> &'static [&'static str] {
+    match id {
+        "cursor" => &["cursor/Cursor.exe"],
+        "vscode" => &["Microsoft VS Code/Code.exe"],
+        "vscode-insiders" => &["Microsoft VS Code Insiders/Code - Insiders.exe"],
+        "windsurf" => &["Windsurf/Windsurf.exe"],
+        "zed" => &["Zed/bin/zed.exe", "Zed/Zed.exe"],
+        "sublime" => &["Sublime Text/subl.exe", "Sublime Text 3/subl.exe"],
+        "intellij" => &["JetBrains/IntelliJ IDEA*/bin/idea64.exe", "IntelliJ IDEA*/bin/idea64.exe"],
+        "webstorm" => &["JetBrains/WebStorm*/bin/webstorm64.exe", "WebStorm*/bin/webstorm64.exe"],
+        "rubymine" => &["JetBrains/RubyMine*/bin/rubymine64.exe", "RubyMine*/bin/rubymine64.exe"],
+        "pycharm" => &["JetBrains/PyCharm*/bin/pycharm64.exe", "PyCharm*/bin/pycharm64.exe"],
+        "goland" => &["JetBrains/GoLand*/bin/goland64.exe", "GoLand*/bin/goland64.exe"],
+        "rustrover" => &["JetBrains/RustRover*/bin/rustrover64.exe", "RustRover*/bin/rustrover64.exe"],
+        "phpstorm" => &["JetBrains/PhpStorm*/bin/phpstorm64.exe", "PhpStorm*/bin/phpstorm64.exe"],
+        _ => &[],
+    }
+}
+
+/// The file `rel` below `base`; of several versions the last.
+#[cfg(windows)]
+fn below(base: &Path, rel: &str) -> Option<PathBuf> {
+    let mut at = base.to_path_buf();
+    for part in rel.split('/') {
+        at = match part.strip_suffix('*') {
+            None => at.join(part),
+            Some(start) => {
+                let mut dirs: Vec<PathBuf> = std::fs::read_dir(&at).ok()?.flatten().map(|e| e.path()).collect();
+                dirs.retain(|d| d.file_name().is_some_and(|n| n.to_string_lossy().starts_with(start)));
+                dirs.sort();
+                dirs.pop()?
+            }
+        };
+    }
+    at.is_file().then_some(at)
+}
+
+#[cfg(windows)]
+fn find_app(e: &Editor) -> Option<PathBuf> {
+    let dir = |v: &str| std::env::var_os(v).filter(|d| !d.is_empty()).map(PathBuf::from);
+    let bases = [dir("LOCALAPPDATA").map(|d| d.join("Programs")), dir("ProgramFiles"), dir("ProgramFiles(x86)")];
+    bases.iter().flatten().find_map(|b| exes(e.id).iter().find_map(|r| below(b, r)))
+}
+
+/// Endings the default app may be asked to open. Windows runs scripts when they are
+/// "opened" (`.js`, `.py`, `.bat`, ...), and the files here are not the user's own words.
+#[cfg(windows)]
+const DOCUMENTS: &[&str] = &[
+    "txt", "md", "log", "csv", "json", "xml", "yaml", "yml", "toml", "css", "html", "htm", "pdf", "png", "jpg", "jpeg",
+    "gif", "webp", "bmp", "svg", "docx", "xlsx", "pptx",
+];
+
+#[cfg(windows)]
+fn is_document(file: &str) -> bool {
+    Path::new(file).extension().is_some_and(|e| DOCUMENTS.iter().any(|d| e.eq_ignore_ascii_case(d)))
+}
+
 /// An editor's command-line launcher on Linux. Xcode, Nova and BBEdit have none there.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn bins(id: &str) -> &'static [&'static str] {
     match id {
         "cursor" => &["cursor"],
@@ -127,7 +188,7 @@ fn bins(id: &str) -> &'static [&'static str] {
 
 /// `PATH`, then where snaps and per-user installs (JetBrains Toolbox too) put commands,
 /// which an app started from the desktop may not have on its `PATH`.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn find_app(e: &Editor) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
     dirs.push(PathBuf::from("/snap/bin"));
@@ -184,11 +245,40 @@ fn percent_path(p: &str) -> String {
     out
 }
 
+#[cfg(unix)]
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
+/// The custom command taken apart at spaces outside double quotes, with its placeholders
+/// filled in. No shell is involved, so nothing in a file's name can mean something else.
+#[cfg(windows)]
+fn fill(template: &str, file: &str, line: u32, col: u32) -> Vec<String> {
+    let mut words = vec![];
+    let (mut word, mut quoted, mut any) = (String::new(), false, false);
+    for c in template.chars() {
+        match c {
+            '"' => (quoted, any) = (!quoted, true),
+            ' ' if !quoted => {
+                if any || !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+                any = false;
+            }
+            c => word.push(c),
+        }
+    }
+    if any || !word.is_empty() {
+        words.push(word);
+    }
+    words
+        .into_iter()
+        .map(|w| w.replace("{line}", &line.to_string()).replace("{col}", &col.to_string()).replace("{file}", file))
+        .collect()
+}
+
 /// The custom command with its placeholders filled in (each value shell-quoted).
+#[cfg(unix)]
 fn fill(template: &str, file: &str, line: u32, col: u32) -> String {
     template
         .replace("{file}", &shell_quote(file))
@@ -209,6 +299,13 @@ fn jetbrains_exe(app: &Path) -> Option<PathBuf> {
 #[cfg(not(target_os = "macos"))]
 fn command(pref: &EditorPref, file: &str, line: u32, col: u32) -> Result<Command, String> {
     match pref.editor.as_str() {
+        #[cfg(windows)]
+        SYSTEM => {
+            let mut c = Command::new("notepad.exe");
+            c.arg(file);
+            return Ok(c);
+        }
+        #[cfg(unix)]
         SYSTEM => {
             let mut c = Command::new("xdg-open");
             c.arg(file);
@@ -235,9 +332,27 @@ fn custom(pref: &EditorPref, file: &str, line: u32, col: u32) -> Result<Command,
     if !pref.command.contains("{file}") {
         return Err("the custom editor command needs {file} in it (Settings)".into());
     }
-    let mut c = Command::new("/bin/sh");
-    c.args(["-c", &fill(&pref.command, file, line, col)]);
-    Ok(c)
+    #[cfg(unix)]
+    {
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", &fill(&pref.command, file, line, col)]);
+        Ok(c)
+    }
+    #[cfg(windows)]
+    {
+        let words = fill(&pref.command, file, line, col);
+        // Most editors' commands are batch files, which must be named in full.
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = [PathBuf::new()].into_iter().chain(std::env::split_paths(&path));
+        let exe = dirs
+            .flat_map(|d| ["", ".exe", ".cmd", ".bat"].map(|e| d.join(format!("{}{e}", words[0]))))
+            .find(|p| p.is_absolute() && p.extension().is_some() && p.is_file())
+            .ok_or_else(|| format!("{} was not found on the PATH", words[0]))?;
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new(exe);
+        c.args(&words[1..]).creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        Ok(c)
+    }
 }
 
 /// The command that opens `file` at `line`:`col` with `pref`.
@@ -281,6 +396,10 @@ pub fn open_file(pref: &EditorPref, file: &str, line: Option<u32>, col: Option<u
     if !Path::new(file).is_absolute() || !Path::new(file).exists() {
         return Err(format!("{file} is not a file on this computer"));
     }
+    #[cfg(windows)]
+    if pref.editor == SYSTEM && is_document(file) {
+        return crate::win::shell_open(file);
+    }
     let c = command(pref, file, line.unwrap_or(1).max(1), col.unwrap_or(1).max(1))?;
     spawn(c)
 }
@@ -302,8 +421,16 @@ pub fn reveal(file: &str) -> Result<(), String> {
         c.args(["-R", file]);
         c
     };
+    #[cfg(windows)]
+    let c = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("explorer.exe");
+        // Explorer wants the quotes around the path alone; a path cannot hold any.
+        c.raw_arg(format!("/select,\"{}\"", file.replace('/', "\\")));
+        c
+    };
     // Linux has no common way to select a file in the file manager: open its folder.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     let c = {
         let mut c = Command::new("xdg-open");
         c.arg(Path::new(file).parent().unwrap_or_else(|| Path::new("/")));
@@ -319,7 +446,16 @@ mod tests {
     #[test]
     fn urls_and_custom_commands_carry_the_line() {
         assert_eq!(percent_path("/Users/me/My Proj/a#b.rs"), "/Users/me/My%20Proj/a%23b.rs");
+        #[cfg(unix)]
         assert_eq!(fill("nvim +{line} {file}", "/tmp/it's here.rs", 12, 3), r"nvim +12 '/tmp/it'\''s here.rs'");
+        #[cfg(windows)]
+        {
+            let words = fill(r#""C:\My Tools\ed.exe" -g {file}:{line}:{col}"#, r"C:\a b\%PATH%&x.rs", 12, 3);
+            assert_eq!(words, [r"C:\My Tools\ed.exe", "-g", r"C:\a b\%PATH%&x.rs:12:3"]);
+            assert!(
+                is_document("C:\\x\\README.MD") && !is_document("C:\\x\\run.js") && !is_document("C:\\x\\Makefile")
+            );
+        }
         let pref = EditorPref { editor: CUSTOM.into(), command: "nvim".into() };
         assert!(command(&pref, "/tmp/x", 1, 1).is_err());
     }

@@ -160,7 +160,7 @@ fn find_hook_bin() -> Option<PathBuf> {
         return Some(PathBuf::from(p));
     }
     let exe = std::env::current_exe().ok()?;
-    let p = exe.parent()?.join("muster-hook");
+    let p = exe.parent()?.join(format!("muster-hook{}", std::env::consts::EXE_SUFFIX));
     p.is_file().then_some(p)
 }
 
@@ -1442,7 +1442,7 @@ pub fn blocking<T>(f: impl FnOnce() -> T) -> T {
 
 /// Runs an adapter's query command and returns its stdout (bounded wait).
 async fn run_query(cmd: &muster_agents::CommandSpec) -> Option<String> {
-    let run = tokio::process::Command::new(&cmd.program)
+    let run = muster_core::util::tool(&cmd.program)
         .args(&cmd.args)
         .envs(cmd.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .current_dir(&cmd.cwd)

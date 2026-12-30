@@ -591,7 +591,7 @@ pub fn web_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("MUSTER_WEB_DIR").filter(|d| !d.is_empty()) {
         candidates.push(PathBuf::from(d));
     }
-    if let Some(exe) = std::env::current_exe().ok().and_then(|e| e.canonicalize().ok()) {
+    if let Some(exe) = std::env::current_exe().ok().and_then(|e| muster_core::util::canonical(e).ok()) {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("../Resources/web"));
             // The Debian package: binaries in /usr/bin, resources in /usr/lib/Muster.
@@ -600,7 +600,7 @@ pub fn web_dir() -> Option<PathBuf> {
             candidates.push(dir.join("../../app/dist"));
         }
     }
-    candidates.into_iter().find(|d| d.join("index.html").is_file()).and_then(|d| d.canonicalize().ok())
+    candidates.into_iter().find(|d| d.join("index.html").is_file()).and_then(|d| muster_core::util::canonical(d).ok())
 }
 
 fn content_type(path: &Path) -> &'static str {
@@ -626,11 +626,16 @@ fn content_type(path: &Path) -> &'static str {
 /// than decoded: the front end's own file names are plain.
 fn resolve_static(root: &Path, path: &str) -> Option<PathBuf> {
     let rel = path.trim_start_matches('/');
-    if rel.contains("..") || rel.contains('\\') || rel.contains('%') || rel.contains('\0') {
+    if rel.contains("..")
+        || rel.contains('\\')
+        || rel.contains('%')
+        || (cfg!(windows) && rel.contains(':'))
+        || rel.contains('\0')
+    {
         return None;
     }
     let file = if rel.is_empty() { root.join("index.html") } else { root.join(rel) };
-    let file = file.canonicalize().ok()?;
+    let file = muster_core::util::canonical(file).ok()?;
     (file.starts_with(root) && file.is_file()).then_some(file)
 }
 
@@ -776,6 +781,12 @@ fn tailscale_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("MUSTER_TAILSCALE").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p)).filter(|p| p.is_file());
     }
+    #[cfg(windows)]
+    return std::env::var_os("ProgramFiles")
+        .map(|p| PathBuf::from(p).join("Tailscale").join("tailscale.exe"))
+        .filter(|p| p.is_file())
+        .or_else(|| muster_core::winhost::launch::find_program("tailscale"));
+    #[cfg(unix)]
     [
         "/usr/local/bin/tailscale",
         "/usr/bin/tailscale",
@@ -896,7 +907,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("assets")).unwrap();
         std::fs::write(dir.join("index.html"), "<html>").unwrap();
         std::fs::write(dir.join("assets/app.js"), "x").unwrap();
-        let root = dir.canonicalize().unwrap();
+        let root = muster_core::util::canonical(&dir).unwrap();
         assert_eq!(resolve_static(&root, "/"), Some(root.join("index.html")));
         assert_eq!(resolve_static(&root, "/assets/app.js"), Some(root.join("assets/app.js")));
         assert_eq!(resolve_static(&root, "/../etc/passwd"), None);

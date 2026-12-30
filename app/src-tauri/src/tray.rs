@@ -101,9 +101,21 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .icon_as_template(true)
         .tooltip("Muster")
         .menu(&build_menu(app, &State::default())?)
-        .show_menu_on_left_click(true)
+        // On Windows a click opens the app and the right button the menu.
+        .show_menu_on_left_click(!cfg!(windows))
         .on_menu_event(|app, ev| crate::on_tray_menu(app, ev.id().as_ref()))
-        .on_tray_icon_event(move |_, ev| {
+        .on_tray_icon_event(move |_tray, ev| {
+            #[cfg(windows)]
+            if matches!(
+                ev,
+                TrayIconEvent::Click {
+                    button: tauri::tray::MouseButton::Left,
+                    button_state: tauri::tray::MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                crate::on_tray_menu(_tray.app_handle(), "show");
+            }
             // Hovering the icon precedes opening its menu: fetch fresh totals then.
             if matches!(ev, TrayIconEvent::Enter { .. } | TrayIconEvent::Click { .. }) {
                 want.store(true, Ordering::SeqCst);

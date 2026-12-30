@@ -1,6 +1,8 @@
 //! Round 4: coarse activity status, Codex (session log), opencode (activity + CLI
 //! queries), agent capabilities, daemon status notices, and dev/stable side by side.
 //! Stand-in agent scripts only; no real agent CLI is run.
+// These drive sh scripts and tmux; `windows.rs` has the Windows counterparts.
+#![cfg(unix)]
 
 mod common;
 

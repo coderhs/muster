@@ -1,13 +1,14 @@
 # Muster
 
-A macOS and Linux app that runs coding-agent command-line tools (Claude Code, Codex, Cursor,
+A macOS, Linux and Windows app that runs coding-agent command-line tools (Claude Code, Codex, Cursor,
 opencode, Gemini, Antigravity, Qwen Code, Pi, or a plain shell) as cards on a kanban board. Each card
 is a live terminal session. A tracker shows which sessions are waiting for you, which
 are finished and which are still working.
 
 ![An agent asks for permission, it is allowed from the board, then a finished card's changes are reviewed](docs/screenshots/demo.gif)
 
-Sessions run inside tmux under a small background daemon, so they keep running when the
+Sessions run inside tmux (on Windows, in Muster's own background processes) under a small
+background daemon, so they keep running when the
 window is closed, when the app is quit and when it is updated. The same sessions can be
 opened from a phone or tablet over your own Tailscale network.
 
@@ -93,6 +94,28 @@ copy and paste in a terminal are Ctrl+Shift+C and Ctrl+Shift+V.
 
 Differences from the macOS app: closing the window quits the app (sessions keep running),
 there is no notch strip, and keeping the computer awake needs systemd.
+
+### Windows
+
+New and less tried than the macOS app. You need Windows 10 (1809 or newer) or Windows 11.
+It runs natively: neither WSL nor tmux is needed.
+
+1. Install the agent CLIs you want to use (Claude Code, Codex, Cursor, ...).
+2. Run `Muster_<version>_x64-setup.exe` from the
+   [Releases page](https://github.com/coderhs/muster/releases), or
+   [build it yourself](#build-from-source). It installs for your user only and does not ask
+   for an administrator.
+3. The installer is not signed, so Windows SmartScreen may stop it: choose
+   **More info → Run anyway**.
+
+Your data stays in `%LOCALAPPDATA%\MusterData`. To update, run the newer installer over the
+old version; running sessions survive. Shortcuts written with ⌘ in these pages use Ctrl on
+Windows. In a terminal Ctrl+V pastes and Ctrl+C copies when something is selected; without a
+selection Ctrl+C goes to the program as usual.
+
+Differences from the macOS app: Muster stays in the notification area when its window is
+closed, there is no notch strip, and shell cards open PowerShell. A project's setup script
+runs in PowerShell, or in Git Bash when it starts with `#!`.
 
 ## Features
 
@@ -249,7 +272,7 @@ card.
 for a side project that may have only one user. If people find Muster useful, I will pay
 for it. Until then, installing with Homebrew takes care of the warning for you.
 
-**Windows?** Not yet. macOS (Apple silicon) and Debian or Ubuntu Linux for now.
+**Windows?** Yes, natively and without WSL. It is new, so please report what does not work.
 
 ## Build from source
 
@@ -263,6 +286,14 @@ scripts/install-stable.sh    # builds Muster.app and installs it in /Application
 
 On Debian or Ubuntu, install the libraries listed at the top of
 [`scripts/package-deb.sh`](scripts/package-deb.sh), then run it to build a `.deb`.
+
+On Windows, install the Visual Studio C++ Build Tools and mise, then build the installer in
+PowerShell. It is written to `target\package`:
+
+```powershell
+mise install
+mise exec -- pwsh -ExecutionPolicy Bypass -File scripts\package-windows.ps1
+```
 
 To work on Muster itself, run the development app next to the stable one:
 

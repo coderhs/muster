@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use muster_agents::{AgentAdapter, ChatMessage, ChatPart, ChatRole};
+use muster_core::session::is_agent_session_var;
 use muster_core::summary::CardText;
-use muster_core::tmux::is_agent_session_var;
 use muster_core::util::{err, invalid, now_ms};
 use muster_core::Result;
 use muster_proto::*;
@@ -153,7 +153,7 @@ pub fn parse_reply(success: bool, stdout: &str, stderr: &str) -> std::result::Re
 
 /// Runs one request. `dir` is an empty directory: nothing of a project is loaded.
 async fn ask(program: &Path, dir: &Path, system: &str, input: String) -> std::result::Result<String, String> {
-    let mut cmd = tokio::process::Command::new(program);
+    let mut cmd = muster_core::util::tool(program);
     cmd.args(["-p", "--model", "haiku"])
         // No CLAUDE.md, skills, plugins, hooks or MCP servers of the user's setup.
         .arg("--safe-mode")

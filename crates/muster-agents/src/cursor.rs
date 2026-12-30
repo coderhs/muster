@@ -50,9 +50,7 @@ pub struct Cursor {
 
 impl Default for Cursor {
     fn default() -> Self {
-        let home = std::env::var_os("HOME")
-            .map(|h| PathBuf::from(h).join(".cursor"))
-            .unwrap_or_else(|| PathBuf::from(".cursor"));
+        let home = home_dir().map(|h| h.join(".cursor")).unwrap_or_else(|| PathBuf::from(".cursor"));
         Cursor { program: "cursor-agent".into(), home }
     }
 }
@@ -108,7 +106,7 @@ impl Cursor {
         instructions: Option<&Path>,
         skills_from: Option<&Path>,
     ) -> io::Result<PathBuf> {
-        let bin = crate::types::shell_quote(&hooks.hook_bin.to_string_lossy());
+        let bin = hook_command(&hooks.hook_bin.to_string_lossy());
         let context = match instructions {
             Some(f) => Some(json!({ "additional_context": std::fs::read_to_string(f)? }).to_string()),
             None => None,
@@ -131,7 +129,11 @@ impl Cursor {
         if let Some(ctx) = &context {
             let ctx_file = dir.join("session-context.json");
             write_if_changed(&ctx_file, ctx)?;
+            #[cfg(unix)]
             let cmd = format!("cat >/dev/null; cat {}", crate::types::shell_quote(&ctx_file.to_string_lossy()));
+            // There is no `cat` to count on there.
+            #[cfg(windows)]
+            let cmd = format!("{bin} print {}", hook_command(&ctx_file.to_string_lossy()));
             hook_map["sessionStart"].as_array_mut().unwrap().push(json!({ "command": cmd, "timeout": 10 }));
         }
         for (name, text) in &skills {

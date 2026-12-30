@@ -196,6 +196,8 @@ export class AppState {
       if (s.kind !== "ready") this.statsSubscribed = false;
     });
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => this.syncStats());
+    // Back from installing an agent, perhaps.
+    if (typeof window !== "undefined") window.addEventListener("focus", () => this.refreshAgents());
     this.client.onReady(() => void this.resync());
   }
 
@@ -233,6 +235,15 @@ export class AppState {
     const id = ++this.toastSeq;
     this.toasts = [...this.toasts, { id, text, kind }];
     setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === "error" ? 6000 : 3000);
+  }
+
+  /** Looks again which agents are installed. */
+  refreshAgents() {
+    if (!this.client.ready) return;
+    this.client
+      .request("agent.list", {})
+      .then((r) => (this.agents = r.agents))
+      .catch(() => {});
   }
 
   private async resync() {

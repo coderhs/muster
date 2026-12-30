@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use muster_agents::{ChatMessage, ChatPart, ChatRole};
+use muster_core::session::is_agent_session_var;
 use muster_core::store::{title_source, CardPatch};
-use muster_core::tmux::is_agent_session_var;
 use muster_core::util::err;
 use muster_core::Result;
 use muster_proto::*;
@@ -234,7 +234,7 @@ pub fn clean_generated_title(raw: &str) -> Option<String> {
 async fn run_print_rename(st: &State, spec: &muster_agents::CommandSpec) -> Option<String> {
     let work = st.home.join("rename-work");
     let _ = std::fs::create_dir_all(&work);
-    let mut cmd = tokio::process::Command::new(&spec.program);
+    let mut cmd = muster_core::util::tool(&spec.program);
     cmd.args(&spec.args)
         .current_dir(&work)
         .stdin(Stdio::null())

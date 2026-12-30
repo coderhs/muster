@@ -39,7 +39,7 @@ impl Default for ClaudeCode {
     fn default() -> Self {
         let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")))
+            .or_else(|| home_dir().map(|h| h.join(".claude")))
             .unwrap_or_else(|| PathBuf::from(".claude"));
         ClaudeCode { program: "claude".into(), config_dir }
     }
@@ -295,9 +295,8 @@ fn fnv1a(b: &[u8]) -> u64 {
 
 /// Random RFC 4122 version 4 UUID.
 pub fn uuid_v4() -> io::Result<String> {
-    use std::io::Read;
     let mut b = [0u8; 16];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
+    fill_random(&mut b)?;
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let h: String = b.iter().map(|x| format!("{x:02x}")).collect();

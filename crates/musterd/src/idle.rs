@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use muster_core::procstats::{self, ProcTable};
-use muster_core::tmux::SessionBackend;
+use muster_core::session::SessionBackend;
 use muster_core::util::now_ms;
 use muster_proto::{Card, CardStatus};
 use serde_json::Value;
@@ -308,11 +308,8 @@ pub fn pinned_time(cron: &str, after_ms: i64) -> Option<i64> {
     }
     let (min, hour, dom, mon) =
         (f[0].parse::<i32>().ok()?, f[1].parse::<i32>().ok()?, f[2].parse::<i32>().ok()?, f[3].parse::<i32>().ok()?);
-    let after_s = (after_ms / 1000) as libc::time_t;
-    let mut now_tm: libc::tm = unsafe { std::mem::zeroed() };
-    if unsafe { libc::localtime_r(&after_s, &mut now_tm) }.is_null() {
-        return None;
-    }
+    let after_s = after_ms / 1000;
+    let now_tm = muster_core::util::local_tm(after_s)?;
     // This year's occurrence, or next year's when it has passed.
     (0..2).find_map(|add| {
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -322,8 +319,8 @@ pub fn pinned_time(cron: &str, after_ms: i64) -> Option<i64> {
         tm.tm_hour = hour;
         tm.tm_min = min;
         tm.tm_isdst = -1;
-        let t = unsafe { libc::mktime(&mut tm) } as i64;
-        (t >= after_s as i64 - 60).then_some(t * 1000)
+        let t = muster_core::util::from_local_tm(&mut tm);
+        (t >= after_s - 60).then_some(t * 1000)
     })
 }
 

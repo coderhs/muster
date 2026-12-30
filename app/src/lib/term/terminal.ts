@@ -1,7 +1,7 @@
 // The single live terminal. It exists only while a card modal shows a session and is
 // disposed on close, so at most one xterm instance is ever alive.
 
-import { isMac } from "../os";
+import { isMac, isWindows } from "../os";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -238,6 +238,14 @@ export function openTerminal(host: HTMLElement, client: MusterClient, cardId: st
     }),
   );
 
+  /** Copies the terminal's own selection. */
+  const copySelection = () => {
+    const text = term.getSelection();
+    if (!text) return;
+    if (cb.copyText) cb.copyText(text);
+    else void navigator.clipboard?.writeText(text).catch(() => {});
+  };
+
   const dataSub = term.onData((d) => send(d));
   const binSub = term.onBinary((d) => send(d));
 
@@ -300,10 +308,21 @@ export function openTerminal(host: HTMLElement, client: MusterClient, cardId: st
     }
     // Modal shortcuts (switch Terminal/Chat, move focus) must reach the page.
     if (ev.ctrlKey && (ev.key === "Tab" || ev.key === "`")) return false;
+    // As in Windows Terminal: Ctrl+C copies while something is selected and is sent to
+    // the program otherwise; Ctrl+V pastes.
+    if (isWindows() && ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
+      const key = ev.key.toLowerCase();
+      if (key === "v") return false;
+      if (key === "c" && term.hasSelection()) {
+        copySelection();
+        term.clearSelection();
+        ev.preventDefault();
+        return false;
+      }
+    }
     if (!mac && cmd && ev.key === "C") {
       // The web view copies nothing for this chord on its own.
-      const text = term.getSelection();
-      if (text) void navigator.clipboard?.writeText(text).catch(() => {});
+      copySelection();
       ev.preventDefault();
       return false;
     }

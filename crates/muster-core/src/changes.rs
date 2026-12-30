@@ -526,6 +526,7 @@ mod tests {
         std::fs::write(wt.join("new.svg"), "<svg/>").unwrap();
         std::fs::write(wt.join("notes.txt"), "b\n").unwrap();
         std::fs::write(root.join("secret.png"), b"secret").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("secret.png"), wt.join("link.png")).unwrap();
 
         let data = |s: &Option<ImageSide>| s.as_ref().and_then(|s| s.data.clone());
@@ -544,8 +545,11 @@ mod tests {
         let img = image(&wt, &repo, D, "new.svg").await.unwrap();
         assert_eq!((img.old, data(&img.new), img.mime.as_str()), (None, Some(base64(b"<svg/>")), "image/svg+xml"));
         // A link is listed but not followed.
-        let img = image(&wt, &repo, D, "link.png").await.unwrap();
-        assert_eq!((img.old, img.new), (None, None));
+        #[cfg(unix)]
+        {
+            let img = image(&wt, &repo, D, "link.png").await.unwrap();
+            assert_eq!((img.old, img.new), (None, None));
+        }
 
         assert_eq!(image(&wt, &repo, D, "notes.txt").await.unwrap_err().code, ErrorCode::Invalid);
         assert_eq!(image(&wt, &repo, D, "../secret.png").await.unwrap_err().code, ErrorCode::NotFound);

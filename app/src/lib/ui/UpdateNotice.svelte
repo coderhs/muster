@@ -3,7 +3,7 @@
   // never pops up on its own. Shown while a newer release is out and not skipped.
   import { useApp } from "../state/context";
   import { updates } from "../state/update.svelte";
-  import { isMac } from "../os";
+  import { isMac, isWindows } from "../os";
   import Icon from "./Icon.svelte";
   import Popover from "./Popover.svelte";
 
@@ -56,6 +56,10 @@
           <div class="step">
             <span>Or download it, unzip it and drag Muster.app into Applications, replacing the old one.</span>
             <small>Then quit Muster, run <code>pkill -x musterd</code>, and open Muster again.</small>
+          </div>
+        {:else if isWindows()}
+          <div class="step">
+            <span>Download <code>Muster_{n.version}_x64-setup.exe</code> and run it. It installs over this version.</span>
           </div>
         {:else}
           <div class="step">
