@@ -11,8 +11,8 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SetNamedSecurityInfoW, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    GetSecurityDescriptorDacl, GetTokenInformation, TokenUser, DACL_SECURITY_INFORMATION,
-    PROTECTED_DACL_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER,
+    GetSecurityDescriptorDacl, GetTokenInformation, TokenUser, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, GetProcessTimes, OpenEventW, OpenProcess, OpenProcessToken, SetEvent,
@@ -117,15 +117,53 @@ fn user_sid() -> io::Result<String> {
     }
 }
 
+/// A security descriptor as text (SDDL). Frees it.
+unsafe fn describe(sd: PSECURITY_DESCRIPTOR) -> io::Result<String> {
+    let mut text = null_mut();
+    let info = DACL_SECURITY_INFORMATION;
+    let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, info, &mut text, null_mut());
+    let err = io::Error::last_os_error();
+    LocalFree(sd);
+    if ok == 0 {
+        return Err(err);
+    }
+    Ok(take_text(text))
+}
+
 /// Who may do what with a file or folder, in Windows' own notation (SDDL).
 pub fn access_list(path: &Path) -> io::Result<String> {
+    let (name, info) = (wide(&path.to_string_lossy()), DACL_SECURITY_INFORMATION);
+    let (mut sd, no) = (null_mut(), null_mut());
     unsafe {
-        let mut sd = null_mut();
-        let (name, info) = (wide(&path.to_string_lossy()), DACL_SECURITY_INFORMATION);
-        let (o, g, d, s) = (null_mut(), null_mut(), null_mut(), null_mut());
-        win32(GetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, info, o, g, d, s, &mut sd))?;
-        let mut text = null_mut();
-        let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, info, &mut text, null_mut());
+        win32(GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            info,
+            null_mut(),
+            null_mut(),
+            no,
+            null_mut(),
+            &mut sd,
+        ))?;
+        describe(sd)
+    }
+}
+
+fn owner_sid(path: &Path) -> io::Result<String> {
+    let (name, info) = (wide(&path.to_string_lossy()), OWNER_SECURITY_INFORMATION);
+    let (mut sd, mut owner, mut text, no) = (null_mut(), null_mut(), null_mut(), null_mut());
+    unsafe {
+        win32(GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            info,
+            &mut owner,
+            null_mut(),
+            no,
+            null_mut(),
+            &mut sd,
+        ))?;
+        let ok = ConvertSidToStringSidW(owner, &mut text);
         let err = io::Error::last_os_error();
         LocalFree(sd);
         if ok == 0 {
@@ -135,24 +173,36 @@ pub fn access_list(path: &Path) -> io::Result<String> {
     }
 }
 
-/// Lets only the current user, the system and administrators at a file, or at a folder
-/// and what is in it.
-pub fn make_private(path: &Path) -> io::Result<()> {
-    let inherit = if path.is_dir() { "OICI" } else { "" };
-    let user = user_sid()?;
-    let entries: String = ["SY", "BA", &user].iter().map(|who| format!("(A;{inherit};FA;;;{who})")).collect();
-    // Changing a folder goes through everything in it: only when it is needed.
-    if access_list(path)
-        .is_ok_and(|now| now.starts_with("D:P") && now.ends_with(&entries) && now.matches('(').count() == 3)
-    {
-        return Ok(());
+fn parse_sddl(text: &str) -> io::Result<PSECURITY_DESCRIPTOR> {
+    let (text, mut sd) = (wide(text), null_mut());
+    if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(text.as_ptr(), 1, &mut sd, null_mut()) } == 0 {
+        return Err(io::Error::last_os_error());
     }
+    Ok(sd)
+}
+
+/// Lets only the current user, the system and administrators at a file, or at a folder
+/// and what is in it. False when that was so already. Fails when the file is another
+/// user's, who could undo it.
+pub fn make_private(path: &Path) -> io::Result<bool> {
+    let user = user_sid()?;
+    // SYSTEM and the administrators.
+    if ![user.as_str(), "S-1-5-18", "S-1-5-32-544"].contains(&owner_sid(path)?.as_str()) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "it belongs to another user"));
+    }
+    let folder = std::fs::symlink_metadata(path)?.is_dir();
+    let inherit = if folder { "OICI" } else { "" };
+    let entries: String = ["SY", "BA", &user].iter().map(|who| format!("(A;{inherit};FA;;;{who})")).collect();
+    let wanted = format!("D:P{entries}");
+    // Compared as Windows writes it, which has short names for some users.
+    let written = unsafe { describe(parse_sddl(&wanted)?)? };
+    let list = |s: &str| s.find('(').map(|i| s[i..].to_string());
+    let now = access_list(path)?;
+    if now.starts_with("D:P") && list(&now) == list(&written) {
+        return Ok(false);
+    }
+    let sd = parse_sddl(&wanted)?;
     unsafe {
-        let mut sd = null_mut();
-        let text = wide(&format!("D:P{entries}"));
-        if ConvertStringSecurityDescriptorToSecurityDescriptorW(text.as_ptr(), 1, &mut sd, null_mut()) == 0 {
-            return Err(io::Error::last_os_error());
-        }
         let (mut present, mut defaulted, mut acl) = (0, 0, null_mut());
         let r = if GetSecurityDescriptorDacl(sd, &mut present, &mut acl, &mut defaulted) == 0 {
             Err(io::Error::last_os_error())
@@ -162,6 +212,16 @@ pub fn make_private(path: &Path) -> io::Result<()> {
             win32(SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, info, null_mut(), null_mut(), acl, null()))
         };
         LocalFree(sd);
-        r
+        r?;
     }
+    // What is in it already may have entries of its own. Links are left alone.
+    if folder {
+        for e in std::fs::read_dir(path)? {
+            let e = e?;
+            if !e.file_type()?.is_symlink() {
+                make_private(&e.path())?;
+            }
+        }
+    }
+    Ok(true)
 }

@@ -451,10 +451,7 @@ async fn handle(ctx: &mut Ctx, req_id: u64, m: Method) -> Result<Reply> {
             // Tests point this at a stand-in; otherwise the `claude` the user's shell finds.
             let claude = match std::env::var_os("MUSTER_CLAUDE_BIN").filter(|p| !p.is_empty()) {
                 Some(p) => Some(PathBuf::from(p)),
-                None => {
-                    let shell = st.backend.shell().to_string();
-                    st.installed_agents.get_or_init(|| find_installed(shell)).await.get("claude").cloned()
-                }
+                None => installed_agents(&st).await.get("claude").cloned(),
             };
             to_value(crate::summarize::start(&st, &p, claude)?)
         }
@@ -840,7 +837,7 @@ async fn handle(ctx: &mut Ctx, req_id: u64, m: Method) -> Result<Reply> {
         Method::CardAiRename(p) => to_value(CardResult { card: crate::rename::start(&st, &p.id).await? }),
 
         Method::AgentList(_) => {
-            let installed = st.installed_agents.get_or_init(|| find_installed(st.backend.shell().to_string())).await;
+            let installed = installed_agents(&st).await;
             let mut list = agents::list(|cmd| installed.contains_key(cmd));
             for a in &mut list {
                 a.capabilities = Some(st.agents.capabilities(&a.id));
@@ -851,8 +848,8 @@ async fn handle(ctx: &mut Ctx, req_id: u64, m: Method) -> Result<Reply> {
             if let Some(accounts) = st.accounts.get(p.refresh) {
                 return to_value(AgentAccountsResult { accounts });
             }
-            let installed = st.installed_agents.get_or_init(|| find_installed(st.backend.shell().to_string())).await;
-            let accounts = crate::accounts::check(installed).await;
+            let installed = installed_agents(&st).await;
+            let accounts = crate::accounts::check(&installed).await;
             st.accounts.put(accounts.clone());
             to_value(AgentAccountsResult { accounts })
         }
@@ -1235,9 +1232,17 @@ async fn refresh_activity(st: &Arc<State>) {
     }
 }
 
-/// Agent command name → its full path. Windows shells add nothing to `PATH`.
+/// Asks the user's shell the first time, which is slow, and keeps the answer.
+#[cfg(unix)]
+async fn installed_agents(st: &State) -> HashMap<String, PathBuf> {
+    st.installed_agents.get_or_init(|| find_installed(st.backend.shell().to_string())).await.clone()
+}
+
+/// Agent command name → its full path. Looked up each time, with the folders installers
+/// have added to `PATH` since the daemon started. (Windows shells add nothing to it.)
 #[cfg(windows)]
-async fn find_installed(_shell: String) -> HashMap<String, PathBuf> {
+async fn installed_agents(_st: &State) -> HashMap<String, PathBuf> {
+    crate::sys::extend_path();
     agents::AGENTS
         .iter()
         .filter_map(|a| a.command)

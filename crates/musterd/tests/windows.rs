@@ -252,9 +252,15 @@ async fn claude_from_npm_reports_through_hooks() {
     install(&env, "claude", FAKE_CLAUDE);
     let port = env.start_daemon();
     let mut c = Client::connect(port, &env.home).await;
-    let agents = c.call("agent.list", json!({})).await.unwrap();
-    let claude = agents["agents"].as_array().unwrap().iter().find(|a| a["id"] == "claude").unwrap().clone();
-    assert_eq!(claude["installed"], true);
+    let installed = |list: Value, id: &str| {
+        list["agents"].as_array().unwrap().iter().find(|a| a["id"] == id).unwrap()["installed"] == true
+    };
+    assert!(installed(c.call("agent.list", json!({})).await.unwrap(), "claude"));
+    // One installed while the daemon runs is found too.
+    if !installed(c.call("agent.list", json!({})).await.unwrap(), "qwen") {
+        install(&env, "qwen", "");
+        assert!(installed(c.call("agent.list", json!({})).await.unwrap(), "qwen"));
+    }
     let (pid, col) = project(&mut c, &env).await;
     // Everything a batch file would spoil.
     let prompt = "50% of \"it\" & 100%PATH%\nsecond ^line \\";
@@ -381,6 +387,9 @@ async fn the_data_folder_is_closed_to_other_users() {
     }
     let port = env.start_daemon();
     Client::connect(port, &env.home).await;
+    let token = || std::fs::read_to_string(env.home.join("token")).unwrap();
+    let first = token();
+    assert_ne!(first, "0123456789abcdef", "others may have read it");
     for name in ["", "token", "daemon.json", "muster.db", "host"] {
         let p = if name.is_empty() { env.home.clone() } else { env.home.join(name) };
         let acl = muster_core::win::access_list(&p).unwrap();
@@ -388,4 +397,8 @@ async fn the_data_folder_is_closed_to_other_users() {
         assert_eq!(acl.matches("(A;").count(), 3, "{name}: {acl}");
         assert!(acl.contains(";;;SY)") && acl.contains(";;;BA)"), "{name}: {acl}");
     }
+    // Only that once.
+    env.crash_daemon();
+    env.start_daemon();
+    assert_eq!(std::fs::read_to_string(env.home.join("token")).unwrap(), first);
 }

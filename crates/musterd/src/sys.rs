@@ -32,8 +32,8 @@ mod imp {
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
-    pub fn make_private(path: &Path, mode: u32) -> io::Result<()> {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+    pub fn make_private(path: &Path, mode: u32) -> io::Result<bool> {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).map(|()| false)
     }
 
     /// Whether this process got the lock; it is held as long as the file is open.
@@ -94,10 +94,17 @@ mod imp {
     use super::*;
     use std::os::windows::io::{AsRawHandle, IntoRawHandle};
     use std::path::PathBuf;
+    use std::ptr::null_mut;
+
+    use muster_core::win::wide;
     use windows_sys::Win32::Storage::FileSystem::{GetFileType, GetFinalPathNameByHandleW, FILE_TYPE_DISK};
     use windows_sys::Win32::System::Console::{SetStdHandle, STD_ERROR_HANDLE};
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+    };
 
-    pub fn make_private(path: &Path, _mode: u32) -> io::Result<()> {
+    /// True when others may have had access until now.
+    pub fn make_private(path: &Path, _mode: u32) -> io::Result<bool> {
         muster_core::win::make_private(path)
     }
 
@@ -149,8 +156,32 @@ mod imp {
         Ok(())
     }
 
-    /// Adds the folders agent CLIs install themselves into when `PATH` lacks them: the
-    /// app may have been started before they were installed. Call before any thread runs.
+    /// The `PATH` new programs get from Windows: the computer's, then the user's.
+    fn registry_path() -> Vec<PathBuf> {
+        let read = |root: HKEY, key: &str| {
+            let (key, name) = (wide(key), wide("Path"));
+            // The longest value the environment can hold.
+            let mut buf = vec![0u16; 32768];
+            let mut len = (buf.len() * 2) as u32;
+            // (Reading it as plain text also fills in the variables in it.)
+            let kind = RRF_RT_REG_SZ;
+            let out = buf.as_mut_ptr().cast();
+            let r = unsafe { RegGetValueW(root, key.as_ptr(), name.as_ptr(), kind, null_mut(), out, &mut len) };
+            let end = buf.iter().position(|&c| c == 0).unwrap_or(0);
+            if r == 0 {
+                String::from_utf16_lossy(&buf[..end])
+            } else {
+                String::new()
+            }
+        };
+        let machine = read(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment");
+        let user = read(HKEY_CURRENT_USER, "Environment");
+        std::env::split_paths(&machine).chain(std::env::split_paths(&user)).filter(|d| d.is_absolute()).collect()
+    }
+
+    /// Adds to `PATH` what it lacks: folders added to it in Windows since this program (or
+    /// the app that started it) was started, and those agent CLIs install themselves into.
+    /// Windows lets a process change its environment while other threads run.
     pub fn extend_path() {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
@@ -160,10 +191,14 @@ mod imp {
             std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("npm")),
             home.map(|h| h.join(".bun").join("bin")),
         ];
-        for d in more.into_iter().flatten() {
+        let known = dirs.len();
+        for d in registry_path().into_iter().chain(more.into_iter().flatten()) {
             if d.is_dir() && !dirs.iter().any(|x| x.as_os_str().eq_ignore_ascii_case(d.as_os_str())) {
                 dirs.push(d);
             }
+        }
+        if dirs.len() == known {
+            return;
         }
         if let Ok(p) = std::env::join_paths(dirs) {
             std::env::set_var("PATH", p);

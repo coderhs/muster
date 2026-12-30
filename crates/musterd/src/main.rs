@@ -185,10 +185,11 @@ fn lock_home(home: &Path) -> Result<std::fs::File, String> {
     Ok(f)
 }
 
-fn ensure_token(home: &Path) -> Result<String, String> {
+/// `exposed`: others may have read the data folder, so its token is replaced.
+fn ensure_token(home: &Path, exposed: bool) -> Result<String, String> {
     let path = home.join("token");
     match std::fs::read_to_string(&path) {
-        Ok(t) if !t.trim().is_empty() => {
+        Ok(t) if !t.trim().is_empty() && !exposed => {
             let private = sys::make_private(&path, 0o600);
             if cfg!(windows) {
                 private.map_err(|e| format!("cannot make {} private: {e}", path.display()))?;
@@ -226,12 +227,13 @@ fn run() -> Result<(), String> {
     std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
     let private = sys::make_private(&home, 0o700);
     // On Windows the files in it, secrets among them, rely on this.
-    if cfg!(windows) {
-        private.map_err(|e| format!("cannot make {} private: {e}", home.display()))?;
-    }
+    let exposed = match private {
+        Err(e) if cfg!(windows) => return Err(format!("cannot make {} private: {e}", home.display())),
+        r => r.unwrap_or(false),
+    };
     rotate_log();
     let _lock = lock_home(&home)?;
-    let token = ensure_token(&home)?;
+    let token = ensure_token(&home, exposed)?;
     let mut store = Store::open(&home.join("muster.db")).map_err(|e| e.to_string())?;
     let _ = store.prune_activity();
     let socket = std::env::var("MUSTER_TMUX_SOCKET").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "muster".into());

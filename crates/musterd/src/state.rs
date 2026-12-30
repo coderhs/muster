@@ -90,6 +90,7 @@ pub struct State {
     reconcile_lock: tokio::sync::Mutex<()>,
     watch_kick: Notify,
     next_conn: AtomicU64,
+    #[cfg(unix)]
     pub installed_agents: tokio::sync::OnceCell<HashMap<String, std::path::PathBuf>>,
     pub accounts: crate::accounts::Cache,
     pub agents: Arc<Agents>,
@@ -160,6 +161,7 @@ impl State {
             reconcile_lock: tokio::sync::Mutex::new(()),
             watch_kick: Notify::new(),
             next_conn: AtomicU64::new(1),
+            #[cfg(unix)]
             installed_agents: tokio::sync::OnceCell::new(),
             accounts: Default::default(),
             agents: Arc::new(agents),
