@@ -225,15 +225,13 @@ fn write_daemon_json(home: &Path, port: u16) -> Result<(), String> {
 fn run() -> Result<(), String> {
     let home = muster_home();
     std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
-    let private = sys::make_private(&home, 0o700);
-    // On Windows the files in it, secrets among them, rely on this.
-    let exposed = match private {
-        Err(e) if cfg!(windows) => return Err(format!("cannot make {} private: {e}", home.display())),
-        r => r.unwrap_or(false),
-    };
+    let exposed = sys::close_home(&home).map_err(|e| format!("cannot make {} private: {e}", home.display()))?;
     rotate_log();
     let _lock = lock_home(&home)?;
     let token = ensure_token(&home, exposed)?;
+    if exposed {
+        sys::home_closed(&home);
+    }
     let mut store = Store::open(&home.join("muster.db")).map_err(|e| e.to_string())?;
     let _ = store.prune_activity();
     let socket = std::env::var("MUSTER_TMUX_SOCKET").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "muster".into());

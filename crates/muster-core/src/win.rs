@@ -181,27 +181,39 @@ fn parse_sddl(text: &str) -> io::Result<PSECURITY_DESCRIPTOR> {
     Ok(sd)
 }
 
-/// Lets only the current user, the system and administrators at a file, or at a folder
-/// and what is in it. False when that was so already. Fails when the file is another
-/// user's, who could undo it.
-pub fn make_private(path: &Path) -> io::Result<bool> {
+/// The access list of `make_private`.
+fn private_list(path: &Path) -> io::Result<String> {
+    let inherit = if std::fs::symlink_metadata(path)?.is_dir() { "OICI" } else { "" };
     let user = user_sid()?;
-    // SYSTEM and the administrators.
-    if ![user.as_str(), "S-1-5-18", "S-1-5-32-544"].contains(&owner_sid(path)?.as_str()) {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "it belongs to another user"));
-    }
-    let folder = std::fs::symlink_metadata(path)?.is_dir();
-    let inherit = if folder { "OICI" } else { "" };
     let entries: String = ["SY", "BA", &user].iter().map(|who| format!("(A;{inherit};FA;;;{who})")).collect();
-    let wanted = format!("D:P{entries}");
+    Ok(format!("D:P{entries}"))
+}
+
+/// Whether `make_private` has nothing to do for this file or folder itself.
+pub fn is_private(path: &Path) -> io::Result<bool> {
     // Compared as Windows writes it, which has short names for some users.
-    let written = unsafe { describe(parse_sddl(&wanted)?)? };
+    let wanted = unsafe { describe(parse_sddl(&private_list(path)?)?)? };
     let list = |s: &str| s.find('(').map(|i| s[i..].to_string());
     let now = access_list(path)?;
-    if now.starts_with("D:P") && list(&now) == list(&written) {
-        return Ok(false);
+    Ok(now.starts_with("D:P") && list(&now) == list(&wanted) && owned_by_us(path)?)
+}
+
+/// Whether the owner, who can always change the access list, is the user, SYSTEM or the
+/// administrators.
+fn owned_by_us(path: &Path) -> io::Result<bool> {
+    Ok([user_sid()?.as_str(), "S-1-5-18", "S-1-5-32-544"].contains(&owner_sid(path)?.as_str()))
+}
+
+/// Lets only the current user, the system and administrators at a file, or at a folder
+/// and everything in it. Fails when it is another user's, who could undo it.
+pub fn make_private(path: &Path) -> io::Result<()> {
+    if !owned_by_us(path)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} belongs to another user", path.display()),
+        ));
     }
-    let sd = parse_sddl(&wanted)?;
+    let sd = parse_sddl(&private_list(path)?)?;
     unsafe {
         let (mut present, mut defaulted, mut acl) = (0, 0, null_mut());
         let r = if GetSecurityDescriptorDacl(sd, &mut present, &mut acl, &mut defaulted) == 0 {
@@ -215,7 +227,7 @@ pub fn make_private(path: &Path) -> io::Result<bool> {
         r?;
     }
     // What is in it already may have entries of its own. Links are left alone.
-    if folder {
+    if std::fs::symlink_metadata(path)?.is_dir() {
         for e in std::fs::read_dir(path)? {
             let e = e?;
             if !e.file_type()?.is_symlink() {
@@ -223,5 +235,5 @@ pub fn make_private(path: &Path) -> io::Result<bool> {
             }
         }
     }
-    Ok(true)
+    Ok(())
 }

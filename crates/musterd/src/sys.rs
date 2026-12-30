@@ -32,9 +32,17 @@ mod imp {
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
-    pub fn make_private(path: &Path, mode: u32) -> io::Result<bool> {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).map(|()| false)
+    pub fn make_private(path: &Path, mode: u32) -> io::Result<()> {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
     }
+
+    /// Closes the data folder to other users.
+    pub fn close_home(home: &Path) -> io::Result<bool> {
+        let _ = make_private(home, 0o700);
+        Ok(false)
+    }
+
+    pub fn home_closed(_home: &Path) {}
 
     /// Whether this process got the lock; it is held as long as the file is open.
     pub fn try_lock(f: &File) -> bool {
@@ -103,9 +111,31 @@ mod imp {
         RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
     };
 
-    /// True when others may have had access until now.
-    pub fn make_private(path: &Path, _mode: u32) -> io::Result<bool> {
+    pub fn make_private(path: &Path, _mode: u32) -> io::Result<()> {
         muster_core::win::make_private(path)
+    }
+
+    /// There while the data folder is being closed, so that an interrupted start is
+    /// finished by the next one.
+    const CLOSING: &str = "closing";
+
+    /// Closes the data folder to other users; the files in it, secrets among them, rely on
+    /// this. True when others may have had access until now: then the token must be
+    /// replaced, and `home_closed` called after that.
+    pub fn close_home(home: &Path) -> io::Result<bool> {
+        // The folder itself, when `home` is a link to it.
+        let home = muster_core::util::canonical(home)?;
+        let marker = home.join(CLOSING);
+        if !marker.exists() && muster_core::win::is_private(&home)? {
+            return Ok(false);
+        }
+        std::fs::write(&marker, "")?;
+        muster_core::win::make_private(&home)?;
+        Ok(true)
+    }
+
+    pub fn home_closed(home: &Path) {
+        let _ = std::fs::remove_file(home.join(CLOSING));
     }
 
     pub fn try_lock(f: &File) -> bool {

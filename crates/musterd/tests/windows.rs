@@ -397,8 +397,15 @@ async fn the_data_folder_is_closed_to_other_users() {
         assert_eq!(acl.matches("(A;").count(), 3, "{name}: {acl}");
         assert!(acl.contains(";;;SY)") && acl.contains(";;;BA)"), "{name}: {acl}");
     }
+    let read = |env: &Env| std::fs::read_to_string(env.home.join("token")).unwrap();
     // Only that once.
     env.crash_daemon();
     env.start_daemon();
-    assert_eq!(std::fs::read_to_string(env.home.join("token")).unwrap(), first);
+    assert_eq!(read(&env), first);
+    // A start that was cut off halfway is finished by the next.
+    env.crash_daemon();
+    std::fs::write(env.home.join("closing"), "").unwrap();
+    env.start_daemon();
+    assert_ne!(read(&env), first);
+    assert!(!env.home.join("closing").exists());
 }
