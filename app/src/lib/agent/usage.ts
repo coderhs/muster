@@ -18,6 +18,20 @@ const NAMES: Record<string, { five: string; week: string }> = {
   codex: { five: "5h limit", week: "Weekly limit" },
 };
 
+/** Agents that count some models apart: window names start with the group's id. */
+const GROUPS: Record<string, Record<string, string>> = {
+  antigravity: { gemini: "Gemini", "3p": "Claude and GPT" },
+};
+
+/** "Gemini · 5-hour" for an agent with model groups, else the window alone. */
+function namedLabel(agentId: string, name: string, minutes: number | null | undefined): string {
+  const groups = GROUPS[agentId];
+  const cut = name.lastIndexOf("-");
+  if (!groups || cut < 1 || !minutes) return windowLabel(minutes, name);
+  const id = name.slice(0, cut);
+  return `${groups[id] ?? id} · ${windowLabel(minutes, name)}`;
+}
+
 function windowLabel(minutes: number | null | undefined, name: string): string {
   if (!minutes) return name;
   if (minutes % 1440 === 0) return minutes === 10080 ? "Weekly" : `${minutes / 1440}-day`;
@@ -42,7 +56,7 @@ export function limitRows(u: Usage | null | undefined, agentId: string, now: num
   // Windows that are neither 5-hour nor weekly (Codex reports a 30-day one on some plans).
   const extra = (u.windows ?? [])
     .filter((w) => !named.length || !known.has(w.windowMinutes ?? 0))
-    .map((w) => row(`w:${w.name}`, windowLabel(w.windowMinutes, w.name), w, now));
+    .map((w) => row(`w:${w.name}`, namedLabel(agentId, w.name, w.windowMinutes), w, now));
   return [...named, ...extra];
 }
 

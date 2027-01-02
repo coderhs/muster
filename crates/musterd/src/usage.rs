@@ -28,8 +28,11 @@ enum Keep {
     Both,
 }
 
-fn decide(cur: Option<i64>, obs: Option<i64>) -> Keep {
+/// `obs_used` is the observed share: a window nobody has used yet comes without a reset
+/// time (Antigravity), so a report of one is older than a window that is running.
+fn decide(cur: Option<i64>, obs: Option<i64>, obs_used: f64) -> Keep {
     match (cur, obs) {
+        (Some(_), None) if obs_used <= 0.0 => Keep::Current,
         (Some(c), Some(o)) if o > c + SAME_WINDOW_MS => Keep::Observed,
         (Some(c), Some(o)) if o < c - SAME_WINDOW_MS => Keep::Current,
         (Some(_), Some(_)) => Keep::Both,
@@ -50,7 +53,7 @@ pub fn merge_window(cur: Option<&LimitWindow>, obs: Option<&LimitWindow>, now: i
         // A report without this window says nothing about it (Claude Code leaves a window out
         // once its own copy has expired), so the current value stands.
         (Some(c), None) => Some(c.clone()),
-        (Some(c), Some(o)) => Some(match decide(c.resets_at, o.resets_at) {
+        (Some(c), Some(o)) => Some(match decide(c.resets_at, o.resets_at, o.used_percent) {
             Keep::Current => c.clone(),
             Keep::Observed => o.clone(),
             Keep::Both => LimitWindow { used_percent: c.used_percent.max(o.used_percent), resets_at: o.resets_at },
@@ -63,7 +66,7 @@ fn merge_named(cur: &[NamedWindow], obs: &[NamedWindow], now: i64) -> Vec<NamedW
     for o in obs.iter().filter(|w| live(w.resets_at, now)) {
         match out.iter_mut().find(|c| c.name == o.name) {
             None => out.push(o.clone()),
-            Some(c) => match decide(c.resets_at, o.resets_at) {
+            Some(c) => match decide(c.resets_at, o.resets_at, o.used_percent) {
                 Keep::Current => {}
                 Keep::Observed => *c = o.clone(),
                 Keep::Both => {
@@ -199,6 +202,23 @@ mod tests {
         assert_eq!(m, cur);
         let m = merge_named(&cur, &[nw("primary", 1.0, now + 5 * H)], now);
         assert_eq!(m[0].used_percent, 1.0);
+    }
+
+    #[test]
+    fn an_idle_card_cannot_reset_a_running_window() {
+        let now = 10 * H;
+        let nw = |pct: f64, resets: Option<i64>| NamedWindow {
+            name: "gemini-5h".into(),
+            window_minutes: Some(300),
+            used_percent: pct,
+            resets_at: resets,
+        };
+        let (unused, running) = ([nw(0.0, None)], [nw(40.0, Some(now + H))]);
+        // A card that last looked before the window started repeats "nothing used".
+        assert_eq!(merge_named(&running, &unused, now), running);
+        // The window starting, and ending, are both seen.
+        assert_eq!(merge_named(&unused, &running, now), running);
+        assert_eq!(merge_named(&running, &unused, now + 2 * H), unused);
     }
 
     #[test]

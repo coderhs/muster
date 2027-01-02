@@ -42,6 +42,24 @@ describe("usage rows", () => {
     expect(limitRows({ windows: [{ name: "primary", windowMinutes: 300, usedPercent: 1 }], updatedAt: now }, "x", now)[0].label).toBe("5-hour");
   });
 
+  it("tells Antigravity's model groups apart", () => {
+    const rows = limitRows(
+      {
+        windows: [
+          { name: "gemini-5h", windowMinutes: 300, usedPercent: 4, resetsAt: now + H },
+          { name: "gemini-weekly", windowMinutes: 10080, usedPercent: 3, resetsAt: now + 60 * H },
+          { name: "3p-5h", windowMinutes: 300, usedPercent: 0 },
+          { name: "new-weekly", windowMinutes: 10080, usedPercent: 0 },
+        ],
+        updatedAt: now,
+      },
+      "antigravity",
+      now,
+    );
+    expect(rows.map((r) => r.label)).toEqual(["Gemini · 5-hour", "Gemini · Weekly", "Claude and GPT · 5-hour", "new · Weekly"]);
+    expect(resetText(rows[2], now)).toBeNull();
+  });
+
   it("formats the reset with the time left", () => {
     const [r] = limitRows({ fiveHour: { usedPercent: 5, resetsAt: now + 2 * H + 14 * 60_000 }, updatedAt: now }, "claude", now);
     expect(resetText(r, now)).toMatch(/^Resets .* · in 2h 14m$/);

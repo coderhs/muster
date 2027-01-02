@@ -4,12 +4,17 @@
 //! (`~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`),
 //! and session discovery matches the card's working directory and launch time against
 //! `conversation_summaries.db` (read-only) with a fallback to `history.jsonl`.
+//!
+//! Quota comes from the status line: `--settings <file>` sets one for this session only,
+//! and its command gets the account's `quota` buckets as JSON on stdin. (`agy usage` has
+//! the same numbers, but every call starts all of the user's MCP servers.)
+//!
 //! Muster never edits Antigravity's own config or databases.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::adapter::*;
 use crate::chat::{self, Line};
@@ -37,7 +42,116 @@ impl Default for Antigravity {
 /// written to `conversations/<id>.db` (`steps` table) but omitted from `transcript.jsonl`.
 const STEP_TYPE_ERROR_MESSAGE: i64 = 17;
 
+/// Oldest version known to take `--settings`; older ones refuse to start with it.
+const SETTINGS_SINCE: (u64, u64, u64) = (1, 5, 8);
+
+/// `1.6.7` out of `agy --version`.
+fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
+    let word = s.split_whitespace().find(|w| w.starts_with(|c: char| c.is_ascii_digit()))?;
+    let mut n = word.split(['.', '-', '+']).map(|p| p.parse::<u64>().ok());
+    Some((n.next()??, n.next()??, n.next()??))
+}
+
+/// The per-launch settings: only a status line, which reports to Muster. `user` is the
+/// user's own `statusLine` setting, whose look is kept.
+fn statusline_settings(h: &HookConfig, user: Option<&Value>) -> Value {
+    let on = user.and_then(|u| u.get("enabled")).and_then(Value::as_bool).unwrap_or(true);
+    // Muster's command prints nothing of its own, so with the built-in line stacked on
+    // it the screen looks as it would without Muster. A user's own command is chained
+    // and decides for itself; a status line that was turned off stays off.
+    let stack = match user_command(user) {
+        Some(_) => user.and_then(|u| u.get("stack_with_default")).and_then(Value::as_bool).unwrap_or(false),
+        None => on,
+    };
+    json!({ "statusLine": {
+        "type": "command",
+        "command": format!("{} statusline", shell_quote(&h.hook_bin.to_string_lossy())),
+        "enabled": true,
+        "stack_with_default": stack,
+    }})
+}
+
+/// The user's own status line command, if they have one and it is turned on.
+fn user_command(user: Option<&Value>) -> Option<&str> {
+    let u = user?;
+    if u.get("enabled").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
+    u.get("command").and_then(Value::as_str).filter(|c| !c.trim().is_empty())
+}
+
+/// `quota` of the status line input: `{"<group>-<window>": {remaining_fraction,
+/// reset_time?}}`, e.g. `gemini-5h` and `3p-weekly`. An unused window has no reset time.
+pub fn parse_quota(p: &Value) -> Option<RateLimits> {
+    let mut windows: Vec<RateWindow> = p
+        .get("quota")?
+        .as_object()?
+        .iter()
+        .filter_map(|(id, b)| {
+            let left = b.get("remaining_fraction").and_then(Value::as_f64)?;
+            Some(RateWindow {
+                name: id.clone(),
+                window_minutes: id.rsplit('-').next().and_then(window_minutes),
+                used_percent: ((1.0 - left) * 100.0).clamp(0.0, 100.0),
+                resets_at_ms: b
+                    .get("reset_time")
+                    .and_then(Value::as_str)
+                    .and_then(parse_iso_ms)
+                    .and_then(|ms| u64::try_from(ms).ok()),
+            })
+        })
+        .collect();
+    // Gemini's own models first, the shorter window first within a group.
+    windows.sort_by_key(|w| (!w.name.starts_with("gemini"), w.window_minutes.unwrap_or(u64::MAX)));
+    (!windows.is_empty()).then_some(RateLimits { five_hour: None, seven_day: None, spend: None, windows })
+}
+
+/// `5h`, `30d` or `weekly` in minutes.
+fn window_minutes(s: &str) -> Option<u64> {
+    if s == "weekly" {
+        return Some(7 * 1440);
+    }
+    let unit = match s.chars().last()? {
+        'h' => 60,
+        'd' => 1440,
+        _ => return None,
+    };
+    s[..s.len() - 1].parse::<u64>().ok()?.checked_mul(unit)
+}
+
 impl Antigravity {
+    /// The user's `statusLine` setting. Only read.
+    fn user_statusline(&self) -> Option<Value> {
+        let text = std::fs::read_to_string(self.home.join("settings.json")).ok()?;
+        serde_json::from_str::<Value>(&text).ok()?.get("statusLine").filter(|s| s.is_object()).cloned()
+    }
+
+    /// Adds the option that makes this session report its quota and returns the
+    /// environment it needs. Does nothing when the installed version may not know
+    /// `--settings` or the user passes their own.
+    fn add_statusline(&self, spec: &LaunchSpec, args: &mut Vec<String>) -> io::Result<Vec<(String, String)>> {
+        let known = spec.cli_version.as_deref().and_then(parse_version).is_some_and(|v| v >= SETTINGS_SINCE);
+        let own = spec.extra_args.iter().any(|a| a == "--settings" || a.starts_with("--settings="));
+        let Some(h) = spec.hooks.as_ref().filter(|h| h.capture_statusline && known && !own) else {
+            return Ok(Vec::new());
+        };
+        let user = self.user_statusline();
+        let file = write_settings_file(&h.state_dir.join("antigravity"), &statusline_settings(h, user.as_ref()))?;
+        let mut env = vec![
+            ("MUSTER_CARD_ID".into(), spec.card_id.clone()),
+            ("MUSTER_AGENT_ID".into(), self.id().into()),
+            ("MUSTER_HOOK_SOCK".into(), h.sock.to_string_lossy().into_owned()),
+        ];
+        if let Some(secret) = &spec.hook_secret {
+            env.push(("MUSTER_HOOK_SECRET".into(), secret.clone()));
+        }
+        if let Some(cmd) = user_command(user.as_ref()) {
+            env.push(("MUSTER_STATUSLINE_CHAIN".into(), cmd.to_string()));
+        }
+        args.extend(["--settings".into(), file.to_string_lossy().into_owned()]);
+        Ok(env)
+    }
+
     pub fn brain_dir(&self) -> PathBuf {
         self.home.join("brain")
     }
@@ -77,6 +191,7 @@ impl Antigravity {
     }
 
     fn cmd(&self, spec: &LaunchSpec, mut args: Vec<String>) -> io::Result<CommandSpec> {
+        let env = self.add_statusline(spec, &mut args)?;
         args.extend(spec.launch_args(self.model_flag())?);
         if let Some(p) = spec.prompt.as_ref().filter(|p| !p.trim().is_empty()) {
             args.extend(["-i".into(), p.clone()]);
@@ -84,7 +199,7 @@ impl Antigravity {
         Ok(CommandSpec {
             program: spec.program.clone().unwrap_or_else(|| self.program.clone()),
             args,
-            env: Vec::new(),
+            env,
             cwd: spec.cwd.clone(),
         })
     }
@@ -211,7 +326,7 @@ impl AgentAdapter for Antigravity {
             answer_permissions: false,
             transcript: true,
             context_usage: true,
-            rate_limits: false,
+            rate_limits: true,
             status_source: StatusSource::SessionLog,
         }
     }
@@ -223,6 +338,39 @@ impl AgentAdapter for Antigravity {
     /// `agy --model <model>` (from `--help`).
     fn model_flag(&self) -> Option<&'static str> {
         Some("--model")
+    }
+
+    fn launch_needs_version(&self) -> bool {
+        true
+    }
+
+    /// Only the status line reports through `muster-hook`, and only the quota is taken
+    /// from it: status, model and context come from the transcript, as before.
+    fn normalize(&self, env: &HookEnvelope, at_ms: u64) -> Vec<NormalizedEvent> {
+        if env.kind != EnvelopeKind::Statusline {
+            return Vec::new();
+        }
+        let Some(limits) = parse_quota(&env.payload) else { return Vec::new() };
+        vec![NormalizedEvent {
+            card_id: env.card_id.clone(),
+            agent_id: self.id().into(),
+            session_id: None,
+            transcript_path: None,
+            cwd: None,
+            subagent_id: None,
+            at_ms,
+            kind: AgentEvent::Usage {
+                usage: UsageSnapshot {
+                    context: None,
+                    rate_limits: Some(limits),
+                    model_id: None,
+                    model_name: None,
+                    session_name: None,
+                    cost_usd: None,
+                    agent_version: None,
+                },
+            },
+        }]
     }
 
     fn launch(&self, spec: &LaunchSpec) -> io::Result<CommandSpec> {

@@ -54,7 +54,7 @@ For low-level verification details per CLI, see [`docs/AGENTS.md`](./AGENTS.md).
 | Active model shown on card | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Context usage (tokens) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Context meter (% of window) | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Subscription rate limits / quota | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Subscription rate limits / quota | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Account sign-in status check | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Default model detected from local config | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | AI auto-rename (`card.aiRename`) | ✅ | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -82,9 +82,9 @@ These can be implemented directly in Muster using what `agy` already writes to d
    - `PLANNER_RESPONSE` reports `input_tokens` and `cache_read_tokens`, but not the model's window size.
    - **Expected behavior:** Map known Antigravity model IDs (or read model metadata from `agy models`) to their context window size so the card shows a full percentage meter like Claude Code, Codex, and Pi.
 
-2. **Account sign-in & quota visibility**
-   - `agy usage` exists as a CLI subcommand, and `~/.gemini/antigravity-cli/settings.json` already provides `default_model`.
-   - **Expected behavior:** Check local sign-in state and/or parse `agy usage` output (if non-interactive and token-safe) so the Agents panel does not report "Sign-in unknown" / "no local usage record".
+2. **Account sign-in**
+   - Quota is done: it comes from the status line input (see [`docs/AGENTS.md`](./AGENTS.md)).
+   - **Expected behavior:** Check local sign-in state so the Agents panel does not report "Sign-in unknown". Not with `agy usage`: every call starts all of the user's MCP servers.
 
 ### 2. Requires Deeper `agy` Integration (Hooks, ACP, or Terminal Fallback)
 

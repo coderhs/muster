@@ -23,7 +23,7 @@ readers) and `crates/muster-hook` (the forwarder binary). The crate docs in
 | Per-launch instructions | [run] | [run] (prompt input) | [run] (manual plugin) | no flag | no | no |
 | Chat transcript | [run] | [run] (log format) | [run] (text only) | [run] (API JSON) | no | [run] |
 | Context usage | [run] | [run] (log format) | [run] tokens, no window | tokens only | no | [run] tokens, no window |
-| Usage limits | [run] status line | rollout `rate_limits` (log format) | none found | none | no | no |
+| Usage limits | [run] status line | rollout `rate_limits` (log format) | none found | none | no | [run] status line (`agy` 1.6.7) |
 
 `[run]` = verified by running the CLI on this machine; `[docs]` = documentation only.
 "Log format" = parsed from real files on disk without a fresh turn.
@@ -439,6 +439,21 @@ turn completed. Two runs: `opencode run` once, plus read-only `opencode api` que
   when `transcript.jsonl` looks `InProgress` and returns `TurnState::Ended` if the latest
   DB step is a newer `step_type = 17`, so Muster transitions the card to `done` and notifies
   the user after terminal silence.
+- Antigravity quota `[run]` (`agy` 1.6.7): `--settings <file>` sets a `statusLine` for that
+  session without saving it. Its command gets JSON on stdin with `quota`, one entry per
+  bucket (`gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`) holding `remaining_fraction`
+  and, once the window has been used, `reset_time` (RFC 3339). It arrives a few seconds
+  after the start, before any prompt. The input also has the account's email address and
+  plan, which Muster ignores, and `context_window` with the window size, not used yet.
+  - `"stack_with_default": true` keeps the built-in line; with a command that prints
+    nothing the screen is the same as without the setting. The user's own command is
+    chained as for Claude Code.
+  - Versions that do not know `--settings` refuse to start with it. The changelog first
+    mentions it in 1.5.8, so Muster reads `agy --version` (about 0.1 s) before each launch
+    and leaves the option out for older or unknown versions.
+  - `agy usage --output-format json` has the same numbers with no model turn, but each call
+    takes about 8 s and starts every configured MCP server, with no option to skip them.
+    Not used.
 - Antigravity questions: an `ask_question` call sets needs_you; the user answers in the
   card's terminal. [run] With `agy` 1.5.27, a `PreToolUse` hook in
   `~/.gemini/config/hooks.json` that matches `ask_question` (or `*`) and returns

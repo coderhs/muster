@@ -260,6 +260,8 @@ Usage       {fiveHour?: {usedPercent, resetsAt?}, sevenDay?: {usedPercent, reset
   matters for Claude Code, whose status line repeats the limits of that session's own last
   API response: an idle session would otherwise roll the numbers back. A window whose
   `resetsAt` has passed means nothing is used in the next one yet; clients show it as 0%.
+  A report of 0% without a `resetsAt` (Antigravity's form of an unused window) does not
+  replace a window that is still running.
 
 ### Connection and other rules (settled for phase 3)
 
@@ -452,7 +454,9 @@ and other commands `activity` (nothing else).
 - `Settings` gains `silenceSeconds` (`settings.update {silenceSeconds}`; `invalid`
   outside 1..=600).
 - `Usage` gains `windows?: [{name, windowMinutes?, usedPercent, resetsAt?}]` (every
-  window the agent reported by its own name, e.g. Codex `primary`/`secondary`) and
+  window the agent reported by its own name, e.g. Codex `primary`/`secondary`, or
+  Antigravity `gemini-5h`/`gemini-weekly`/`3p-5h`/`3p-weekly`, where `3p` is its Claude
+  and GPT models) and
   `agentId?` (which agent reported it). `fiveHour`/`sevenDay` are filled when the
   window sizes match.
 

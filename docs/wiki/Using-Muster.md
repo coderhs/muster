@@ -248,7 +248,8 @@ Also shown:
   settings start with, and the models your live cards are running. For Claude Code the
   panel shows **Current session** (the 5-hour window) and **Current week (all models)**,
   how much of each is **used**, and when each resets, the same windows Claude Code's
-  `/usage` shows. Codex shows its 5-hour and weekly limits. The numbers come from your
+  `/usage` shows. Codex shows its 5-hour and weekly limits, and Antigravity shows both
+  for Gemini models and for Claude and GPT models. The numbers come from your
   cards' own sessions, so they update when one of them talks to the model; "as of" says
   how old they are. A window whose reset time has passed shows 0% until the next
   message. Per-model weekly limits (for example Opus only) are not shown: Claude Code

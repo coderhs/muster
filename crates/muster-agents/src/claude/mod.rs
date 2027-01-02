@@ -48,18 +48,7 @@ impl Default for ClaudeCode {
 impl ClaudeCode {
     /// Write (if changed) the per-launch settings file and return its path.
     pub fn write_settings(&self, hooks: &HookConfig, user_statusline: Option<&Value>) -> io::Result<PathBuf> {
-        let dir = hooks.state_dir.join("claude");
-        std::fs::create_dir_all(&dir)?;
-        let content = serde_json::to_string_pretty(&settings_json(hooks, user_statusline)).map_err(io::Error::other)?;
-        // One file per distinct content (the status line padding may differ per project).
-        let name = format!("settings-{:016x}.json", fnv1a(content.as_bytes()));
-        let path = dir.join(name);
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(content.as_str()) {
-            let tmp = dir.join(format!(".tmp-{}-{}", std::process::id(), fnv1a(content.as_bytes())));
-            std::fs::write(&tmp, &content)?;
-            std::fs::rename(&tmp, &path)?;
-        }
-        Ok(path)
+        write_settings_file(&hooks.state_dir.join("claude"), &settings_json(hooks, user_statusline))
     }
 
     fn command(&self, spec: &LaunchSpec, resume: Option<&str>) -> io::Result<CommandSpec> {
@@ -287,10 +276,6 @@ impl AgentAdapter for ClaudeCode {
     fn turn_state(&self, transcript: &Path) -> io::Result<TurnState> {
         transcript::turn_state(transcript)
     }
-}
-
-fn fnv1a(b: &[u8]) -> u64 {
-    b.iter().fold(0xcbf29ce484222325u64, |h, &c| (h ^ c as u64).wrapping_mul(0x100000001b3))
 }
 
 /// Random RFC 4122 version 4 UUID.

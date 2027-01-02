@@ -15,7 +15,7 @@ exposes.
 | Answer approvals from the card | yes | no | no | no | no | no | no | no | – |
 | Chat view | yes | yes | text only | yes | no | yes | no | yes | – |
 | Context meter | yes | yes | tokens | tokens | no | tokens | no | yes | – |
-| Usage limits | yes | from its log | no | no | no | no | no | no | – |
+| Usage limits | yes | from its log | no | no | no | yes | no | no | – |
 | Model on the card | yes | yes | yes | yes | no | yes | no | yes | – |
 | Choose the model (`--model`) | yes | yes | yes | **no** | yes | yes | yes | yes | – |
 | Signed-in check | yes | yes | yes | yes | yes | no | no | no | – |
@@ -46,6 +46,18 @@ are partly built from their documentation.
   from its own last request, so Muster merges every card's reports per window instead of
   taking the latest one: a session left idle for hours can no longer roll the numbers
   back or hide the 5-hour window.
+
+## Antigravity usage limits
+
+Antigravity gives its status line the account's remaining quota, so Muster starts each
+Antigravity card with a status line of its own, for that launch only. Your
+`~/.gemini/antigravity-cli/settings.json` is not changed, the built-in status line stays
+on screen, and if you have your own status line command Muster passes the data on to it.
+
+Gemini models and the Claude and GPT models have separate 5-hour and weekly limits, so
+the tracker shows up to four bars. They appear once an Antigravity card has started, and
+need `agy` 1.5.8 or newer. Cards already running when you update Muster report nothing
+until they are started again.
 - **Instructions.** Muster adds a short note and a `muster` skill so the agent knows
   how to read linked cards and message other agents.
 

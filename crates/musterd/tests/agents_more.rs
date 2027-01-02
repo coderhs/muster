@@ -550,3 +550,79 @@ async fn a_chosen_model_reaches_the_agent_command() {
     let child2 = c.call("card.spawn", json!({"id": id, "prompt": "another task"})).await.unwrap()["card"].clone();
     assert!(child2.get("launchModel").is_none());
 }
+
+/// Runs the status line command from `--settings` the way Antigravity does, with a
+/// payload file named on stdin.
+const FAKE_AGY: &str = r#"#!/bin/sh
+[ "$1" = --version ] && { echo 1.6.0; exit 0; }
+echo "FAKE-AGY $1"
+cmd=$(sed -n 's/^ *"command": "\(.*\)",$/\1/p' "$2")
+while IFS= read -r file; do
+  sh -c "$cmd" < "$file"
+  echo "SENT[$(basename "$file")]"
+done
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn antigravity_limits_from_its_status_line() {
+    let mut env = Env::new();
+    env.env.push(("MUSTER_HOOK_BIN".into(), hook_bin().to_string_lossy().into_owned()));
+    // Antigravity has no variable for its data directory; keep away from the real one.
+    env.env.push(("HOME".into(), env.root.to_string_lossy().into_owned()));
+    install(&env, "agy", FAKE_AGY);
+    env.assert_fake("agy");
+    let report = |name: &str, left: f64| {
+        let f = env.root.join(name);
+        let p = json!({"quota": {
+            "gemini-5h": {"remaining_fraction": left, "reset_time": "2099-01-01T00:00:00Z"},
+            "3p-5h": {"remaining_fraction": 1},
+        }});
+        std::fs::write(&f, p.to_string()).unwrap();
+        format!("{}\r", f.display())
+    };
+    let (first, second) = (report("first", 0.75), report("second", 0.5));
+    let windows = |usage: &Value| {
+        let w = usage["windows"].as_array().unwrap();
+        w.iter()
+            .map(|w| (w["name"].as_str().unwrap().to_string(), w["usedPercent"].as_f64().unwrap()))
+            .collect::<Vec<_>>()
+    };
+
+    let port = env.start_daemon();
+    let mut c = Client::connect(port, &env.home).await;
+    let (pid, col) = project(&mut c, &env).await;
+    let id = start(&mut c, &pid, &col, "antigravity").await["id"].as_str().unwrap().to_string();
+    c.attach(&id, 200, 30).await;
+    c.wait_output("FAKE-AGY --settings").await;
+    c.call("term.write", json!({"cardId": id, "data": first})).await.unwrap();
+    c.wait_output("SENT[first]").await;
+    let deadline = Instant::now() + TIMEOUT;
+    let usage = loop {
+        if let Some(e) = c.events.iter().find(|e| e.m == "usage.changed") {
+            break e.p["usage"].clone();
+        }
+        assert!(Instant::now() < deadline, "no usage.changed");
+        c.pump().await;
+    };
+    assert_eq!(usage["agentId"], "antigravity");
+    assert_eq!(windows(&usage), [("gemini-5h".into(), 25.0), ("3p-5h".into(), 0.0)]);
+
+    // The running agent keeps its secret, so its reports still count after a restart.
+    drop(c);
+    env.crash_daemon();
+    let port = env.start_daemon();
+    let mut c = Client::connect(port, &env.home).await;
+    c.attach(&id, 200, 30).await;
+    c.call("term.write", json!({"cardId": id, "data": second})).await.unwrap();
+    c.wait_output("SENT[second]").await;
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let all = c.call("usage.get", json!({})).await.unwrap()["accounts"].clone();
+        let agy = all.as_array().unwrap().iter().find(|u| u["agentId"] == "antigravity").expect("kept").clone();
+        if windows(&agy)[0].1 == 50.0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "report after the restart was dropped: {agy}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}

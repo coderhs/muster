@@ -641,3 +641,109 @@ fn pi_session_log_model_usage_and_chat() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn agy_hooks(dir: &std::path::Path) -> HookConfig {
+    HookConfig::new("/opt/muster app/muster-hook", dir.join("hook.sock"), dir.join("state"))
+}
+
+/// The `statusLine` of the settings file in `args`.
+fn agy_statusline(args: &[String]) -> serde_json::Value {
+    let i = args.iter().position(|a| a == "--settings").expect("--settings");
+    let text = std::fs::read_to_string(&args[i + 1]).unwrap();
+    serde_json::from_str::<serde_json::Value>(&text).unwrap()["statusLine"].clone()
+}
+
+#[test]
+fn antigravity_status_line_is_added_per_launch() {
+    let dir = std::env::temp_dir().join(format!("muster-agents-agy-sl-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let agy = Antigravity { program: "agy".into(), home: dir.clone() };
+    let mut spec = LaunchSpec::new("card-1", "/w");
+    spec.hooks = Some(agy_hooks(&dir));
+    spec.hook_secret = Some("s3cret".into());
+    spec.prompt = Some("hi".into());
+
+    // Versions that are too old or unknown would refuse to start with the option.
+    for v in [None, Some("1.5.7"), Some("agy: not a version")] {
+        spec.cli_version = v.map(str::to_string);
+        let cmd = agy.launch(&spec).unwrap();
+        assert_eq!(cmd.args, ["-i", "hi"], "{v:?}");
+        assert!(cmd.env.is_empty());
+    }
+
+    spec.cli_version = Some("1.5.8\n".into());
+    let cmd = agy.resume(&spec, "conv").unwrap();
+    assert_eq!(
+        (&cmd.args[..2], &cmd.args[4..]),
+        (&["--conversation".into(), "conv".into()][..], &["-i".into(), "hi".into()][..])
+    );
+    let sl = agy_statusline(&cmd.args);
+    assert_eq!(sl["command"], "'/opt/muster app/muster-hook' statusline");
+    // The built-in line stays on screen.
+    assert_eq!(sl["stack_with_default"], true);
+    let env = |cmd: &CommandSpec, k: &str| cmd.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    assert_eq!(env(&cmd, "MUSTER_AGENT_ID").as_deref(), Some("antigravity"));
+    assert_eq!(env(&cmd, "MUSTER_HOOK_SECRET").as_deref(), Some("s3cret"));
+    assert_eq!(env(&cmd, "MUSTER_STATUSLINE_CHAIN"), None);
+
+    // The user's own command is chained, and a line they turned off stays off.
+    let settings = dir.join("settings.json");
+    std::fs::write(&settings, r#"{"statusLine":{"type":"command","command":"my-line --short"}}"#).unwrap();
+    let cmd = agy.launch(&spec).unwrap();
+    assert_eq!(env(&cmd, "MUSTER_STATUSLINE_CHAIN").as_deref(), Some("my-line --short"));
+    assert_eq!(agy_statusline(&cmd.args)["stack_with_default"], false);
+    std::fs::write(&settings, r#"{"statusLine":{"type":"","command":"my-line","enabled":false}}"#).unwrap();
+    let cmd = agy.launch(&spec).unwrap();
+    assert_eq!(env(&cmd, "MUSTER_STATUSLINE_CHAIN"), None);
+    assert_eq!(agy_statusline(&cmd.args)["stack_with_default"], false);
+
+    // The user's own --settings wins.
+    spec.extra_args = vec!["--settings".into(), "{}".into()];
+    assert_eq!(agy.launch(&spec).unwrap().args, ["--settings", "{}", "-i", "hi"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn antigravity_quota_comes_from_the_status_line() {
+    let agy = Antigravity::default();
+    let env = |kind: &str, payload: &str| -> HookEnvelope {
+        serde_json::from_str(&format!(
+            r#"{{"v":1,"kind":"{kind}","event":"StatusLine","cardId":"c1","agentId":"antigravity","wantsReply":false,"payload":{payload}}}"#
+        ))
+        .unwrap()
+    };
+    let payload = r#"{"session_id":"","transcript_path":"/x","model":{"id":"m"},"quota":{
+        "3p-5h":{"remaining_fraction":1},
+        "3p-weekly":{"remaining_fraction":0.5,"reset_time":"2026-11-20T00:00:00Z","reset_in_seconds":9},
+        "gemini-5h":{"remaining_fraction":0.75,"reset_time":"2026-11-14T08:17:43Z","reset_in_seconds":9},
+        "gemini-weekly":{"remaining_fraction":0}}}"#
+        .replace('\n', " ");
+    let events = agy.normalize(&env("statusline", &payload), 7);
+    assert_eq!(events.len(), 1);
+    // Nothing but the quota is taken from it.
+    assert_eq!((&events[0].session_id, &events[0].transcript_path), (&None, &None));
+    let AgentEvent::Usage { usage } = &events[0].kind else { panic!("{events:?}") };
+    assert_eq!((&usage.context, &usage.model_id), (&None, &None));
+    let w: Vec<_> = usage
+        .rate_limits
+        .as_ref()
+        .unwrap()
+        .windows
+        .iter()
+        .map(|w| (w.name.as_str(), w.window_minutes, w.used_percent, w.resets_at_ms))
+        .collect();
+    assert_eq!(
+        w,
+        [
+            ("gemini-5h", Some(300), 25.0, Some(1_794_644_263_000)),
+            ("gemini-weekly", Some(10080), 100.0, None),
+            ("3p-5h", Some(300), 0.0, None),
+            ("3p-weekly", Some(10080), 50.0, Some(1_795_132_800_000)),
+        ]
+    );
+    // An API key has no quota, and other envelopes are not for this.
+    for (kind, p) in [("statusline", r#"{"quota":{}}"#), ("statusline", "null"), ("hook", payload.as_str())] {
+        assert!(agy.normalize(&env(kind, p), 7).is_empty(), "{kind} {p}");
+    }
+}

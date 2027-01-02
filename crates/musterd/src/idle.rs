@@ -259,45 +259,7 @@ pub fn claude_schedule<'a>(lines: impl Iterator<Item = &'a str>, since_ms: i64, 
     wake.filter(|w| *w > now).map(|_| "has a wake-up scheduled".into())
 }
 
-/// `2026-11-14T08:17:43.679Z` as unix milliseconds.
-pub fn parse_iso_ms(s: &str) -> Option<i64> {
-    let b = s.as_bytes();
-    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
-        return None;
-    }
-    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
-    let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
-    let (h, mi, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
-    let rest = &s[19..];
-    let (frac, zone) = match rest.strip_prefix('.') {
-        Some(r) => {
-            let n = r.bytes().take_while(u8::is_ascii_digit).count();
-            let ms = format!("{:0<3}", &r[..n.min(3)]).parse::<i64>().ok()?;
-            (ms, &r[n..])
-        }
-        None => (0, rest),
-    };
-    let offset_min = match zone {
-        "Z" | "" => 0,
-        z if z.len() == 6 && (z.starts_with('+') || z.starts_with('-')) => {
-            let m = z[1..3].parse::<i64>().ok()? * 60 + z[4..6].parse::<i64>().ok()?;
-            if z.starts_with('-') {
-                -m
-            } else {
-                m
-            }
-        }
-        _ => return None,
-    };
-    // Days from civil date (Howard Hinnant's algorithm).
-    let y2 = if mo <= 2 { y - 1 } else { y };
-    let era = y2.div_euclid(400);
-    let yoe = y2 - era * 400;
-    let doy = (153 * (mo + if mo > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(((days * 86_400 + h * 3600 + mi * 60 + sec) - offset_min * 60) * 1000 + frac)
-}
+pub use muster_agents::adapter::parse_iso_ms;
 
 /// When a cron expression pinned to one minute, hour, day and month ("30 14 28 2 *")
 /// next matches after `after_ms`, in local time. `None` for any other expression.

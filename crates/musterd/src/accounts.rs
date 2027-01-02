@@ -156,7 +156,7 @@ pub fn gemini(settings: Option<&str>, oauth_creds: bool, api_key_env: bool) -> F
 pub fn antigravity(settings: Option<&str>) -> Found {
     Found {
         default_model: non_empty(json(settings).as_ref().and_then(|v| v.get("model"))).map(str::to_string),
-        usage_note: Some("Antigravity has no local usage record.".into()),
+        usage_note: Some("Limits come from Antigravity cards in Muster (agy 1.5.8 or newer).".into()),
         ..Found::default()
     }
 }
@@ -213,7 +213,7 @@ fn env_set(var: &str) -> bool {
     std::env::var_os(var).is_some_and(|v| !v.is_empty())
 }
 
-async fn command_output(program: &Path, args: &[&str]) -> Option<String> {
+pub async fn command_output(program: &Path, args: &[&str]) -> Option<String> {
     let run =
         tokio::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true).output();
     let out = tokio::time::timeout(COMMAND_TIMEOUT, run).await.ok()?.ok()?;

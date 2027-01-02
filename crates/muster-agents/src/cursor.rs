@@ -57,10 +57,6 @@ impl Default for Cursor {
     }
 }
 
-fn fnv1a(b: &[u8]) -> u64 {
-    b.iter().fold(0xcbf29ce484222325u64, |h, &c| (h ^ c as u64).wrapping_mul(0x100000001b3))
-}
-
 fn write_if_changed(path: &Path, content: &str) -> io::Result<()> {
     if std::fs::read_to_string(path).ok().as_deref() != Some(content) {
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));

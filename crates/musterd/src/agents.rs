@@ -364,14 +364,17 @@ impl Agents {
     /// Builds the launch (or resume, when the card has an `agentSessionId`) command for
     /// agents the registry knows. Returns `(argv, env, session id to store)`, or `None` for
     /// agents handled by the simple command table.
-    pub fn launch_command(&self, card: &Card) -> Result<Option<Launch>> {
+    /// `cli_version` is what the CLI's `--version` printed, for adapters that ask for it.
+    pub fn launch_command(&self, card: &Card, cli_version: Option<String>) -> Result<Option<Launch>> {
         let Some(adapter) = self.adapter(&card.agent_id) else { return Ok(None) };
         let mut spec = LaunchSpec::new(card.id.clone(), card.cwd.clone());
         spec.hooks = self.hooks.clone();
+        spec.cli_version = cli_version;
         spec.model = card.launch_model.clone();
         // Hooks are accepted only with this launch's secret, so nothing else on the
-        // machine can post status for the card.
-        if let (Some(receiver), true) = (&self.receiver, self.hooked(card)) {
+        // machine can post status for the card. Cards followed through their session log
+        // need it too: Antigravity reports its quota through the status line.
+        if let (Some(receiver), true) = (&self.receiver, self.source(card) != Source::Activity) {
             let secret = muster_agents::adapter::new_hook_secret();
             receiver.set_card_secret(&card.id, &secret);
             self.launch_secrets.lock().unwrap().insert(card.id.clone(), secret.clone());
@@ -480,6 +483,9 @@ impl Agents {
         for card in cards.iter().filter(|c| st.has_session(&c.id) && !self.hooked(c)) {
             if self.source(card) == Source::Log {
                 let ca = self.load(st, card);
+                if let (Some(r), Some(secret)) = (&self.receiver, &ca.hook_secret) {
+                    r.set_card_secret(&card.id, secret);
+                }
                 self.cards.lock().unwrap().insert(card.id.clone(), ca);
             }
             arm(st, &card.id, Watch::Silence);
@@ -1161,7 +1167,8 @@ impl Agents {
         tracker.status = AgentStatus::Running;
         tracker.session_id = card.agent_session_id.clone();
         let resumed = card.agent_session_id.is_some();
-        let ca = CardAgent { tracker, session_started: true, launch_gen: 0, log_offset: 0, hook_secret: None };
+        let hook_secret = self.launch_secrets.lock().unwrap().remove(&card.id);
+        let ca = CardAgent { tracker, session_started: true, launch_gen: 0, log_offset: 0, hook_secret };
         self.save(st, card, &ca, None, None, card.context.clone());
         self.cards.lock().unwrap().insert(card.id.clone(), ca);
         arm(st, &card.id, Watch::Silence);

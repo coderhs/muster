@@ -982,7 +982,11 @@ pub(crate) async fn start_card(st: &Arc<State>, card: Card) -> Result<Card> {
     if let Some(cli) = crate::cli_path() {
         env.push(("MUSTER_CLI".into(), cli.to_string_lossy().into_owned()));
     }
-    let (argv, session_id) = match st.agents.launch_command(&card)? {
+    let cli_version = match st.agents.adapter(&card.agent_id) {
+        Some(a) if a.launch_needs_version() => cli_version(st, &card.agent_id).await,
+        _ => None,
+    };
+    let (argv, session_id) = match st.agents.launch_command(&card, cli_version)? {
         Some((argv, extra_env, sid)) => {
             for (k, v) in extra_env {
                 env.retain(|(ek, _)| *ek != k);
@@ -1205,6 +1209,14 @@ async fn refresh_activity(st: &Arc<State>) {
 
 /// Resolves which agent commands are on the login shell's PATH (run once).
 /// Agent command name → its full path on the login shell's PATH.
+/// What an agent CLI's `--version` prints. Looked up where the user's shell finds it, as
+/// the daemon's own `PATH` may not have it.
+async fn cli_version(st: &Arc<State>, agent_id: &str) -> Option<String> {
+    let cmd = agents::find(agent_id)?.command?;
+    let installed = st.installed_agents.get_or_init(|| find_installed(st.backend.shell().to_string())).await;
+    crate::accounts::command_output(installed.get(cmd)?, &["--version"]).await
+}
+
 async fn find_installed(shell: String) -> HashMap<String, PathBuf> {
     let run = tokio::process::Command::new(&shell)
         .args(["-l", "-i", "-c", "echo \"MUSTER-PATH:$PATH\""])

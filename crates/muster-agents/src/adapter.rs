@@ -70,6 +70,9 @@ pub struct LaunchSpec {
     /// loaded for this session only. Claude Code: `--plugin-dir <dir>`. Unlike `--add-dir`,
     /// it does not ask the user to trust the directory.
     pub plugin_dir: Option<PathBuf>,
+    /// What the installed CLI's `--version` printed, when the adapter asked for it
+    /// ([`AgentAdapter::launch_needs_version`]) and it could be read.
+    pub cli_version: Option<String>,
 }
 
 impl LaunchSpec {
@@ -86,6 +89,7 @@ impl LaunchSpec {
             instructions: None,
             plugin_dir: None,
             hook_secret: None,
+            cli_version: None,
         }
     }
 
@@ -175,6 +179,13 @@ pub trait AgentAdapter: Send + Sync {
     /// session first (Cursor runs `create-chat` in `cwd`). Call this one when launching.
     fn prepare_session_id(&self, _cwd: &Path) -> Option<String> {
         self.new_session_id()
+    }
+
+    /// Whether [`launch`](Self::launch) and [`resume`](Self::resume) use options that
+    /// older versions of the CLI refuse, so the caller should fill in
+    /// [`LaunchSpec::cli_version`].
+    fn launch_needs_version(&self) -> bool {
+        false
     }
 
     /// Command that starts a new session. May write generated hook files into
@@ -350,6 +361,65 @@ fn is_executable(p: &Path) -> bool {
 /// Current time in unix milliseconds.
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// `2026-11-14T08:17:43.679Z` as unix milliseconds.
+pub fn parse_iso_ms(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, mi, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    let rest = &s[19..];
+    let (frac, zone) = match rest.strip_prefix('.') {
+        Some(r) => {
+            let n = r.bytes().take_while(u8::is_ascii_digit).count();
+            let ms = format!("{:0<3}", &r[..n.min(3)]).parse::<i64>().ok()?;
+            (ms, &r[n..])
+        }
+        None => (0, rest),
+    };
+    let offset_min = match zone {
+        "Z" | "" => 0,
+        z if z.len() == 6 && (z.starts_with('+') || z.starts_with('-')) => {
+            let m = z[1..3].parse::<i64>().ok()? * 60 + z[4..6].parse::<i64>().ok()?;
+            if z.starts_with('-') {
+                -m
+            } else {
+                m
+            }
+        }
+        _ => return None,
+    };
+    // Days from civil date (Howard Hinnant's algorithm).
+    let y2 = if mo <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let doy = (153 * (mo + if mo > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(((days * 86_400 + h * 3600 + mi * 60 + sec) - offset_min * 60) * 1000 + frac)
+}
+
+pub(crate) fn fnv1a(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf29ce484222325u64, |h, &c| (h ^ c as u64).wrapping_mul(0x100000001b3))
+}
+
+/// Writes (if changed) a generated per-launch settings file into `dir` and returns its
+/// path. One file per distinct content, since settings may differ per project.
+pub(crate) fn write_settings_file(dir: &Path, settings: &serde_json::Value) -> io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let content = serde_json::to_string_pretty(settings).map_err(io::Error::other)?;
+    let hash = fnv1a(content.as_bytes());
+    let path = dir.join(format!("settings-{hash:016x}.json"));
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(content.as_str()) {
+        let tmp = dir.join(format!(".tmp-{}-{hash}", std::process::id()));
+        std::fs::write(&tmp, &content)?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    Ok(path)
 }
 
 /// A new per-launch hook secret: 32 random bytes, hex.

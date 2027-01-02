@@ -179,7 +179,8 @@ One list across all projects: the cards that need you, the ones that finished, t
 still running and the idle ones, each with how long it has waited. Above it:
 
 - **Agents and limits**: which agent tools are installed and signed in, and for Claude
-  Code and Codex how much of the 5-hour and weekly limits is used and when they reset.
+  Code, Codex and Antigravity how much of the 5-hour and weekly limits is used and when
+  they reset.
 - **Memory and CPU** of all sessions together, and of each one.
 
 The menu-bar icon shows how many cards need you, and notifications name the card and

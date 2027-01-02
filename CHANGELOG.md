@@ -2,6 +2,12 @@
 
 Notable changes in each Muster release. Releases are on the [releases page](https://github.com/coderhs/muster/releases).
 
+## Unreleased
+
+### New
+
+- **Usage limits for Antigravity.** The tracker shows how much of the 5-hour and weekly limits is used, separately for Gemini models and for Claude and GPT models. The numbers appear a few seconds after an Antigravity card starts and need `agy` 1.5.8 or newer; cards that were already running have to be restarted once.
+
 ## v0.1.20 (2026-12-22)
 
 ### Changes
